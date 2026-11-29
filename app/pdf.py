@@ -1518,6 +1518,9 @@ class SheetMeta:
     footings: object = None
     # Beam spans used in the calculations: tag -> span in mm ('DECK BEAM VB1 ... SPAN 2.8 m').
     calc_spans: dict = dataclasses.field(default_factory=dict)
+    # One plan crop for every plan sheet drawn on the same page: page index -> (x1, y1, x2, y2), the
+    # union of their tightened crops - the whole building shows on each and the sheets line up.
+    page_crops: dict = dataclasses.field(default_factory=dict)
     # Racking note for the wall sheet from the bracing check (calculation sheet on):
     # notes(sheet, page aspect) -> the sheet's notes with it. None: leave Claude's notes.
     racking_notes: object = None
@@ -2858,6 +2861,10 @@ def _markup_sheet(out, src, meta: SheetMeta, kind: SheetKind, sheet: MarkupSheet
                         "plan area was enlarged to show them - check they are on the right drawing")
     if kind != SheetKind.ARTICULATION:  # elevation sheets keep every elevation in view
         _tighten_region(sheet)
+        crop = meta.page_crops.get(idx)
+        if crop:
+            sheet.plan_region = sheet.plan_region.model_copy(
+                update={"x1": crop[0], "y1": crop[1], "x2": crop[2], "y2": crop[3]})
     m = PlanMap(src[idx], sheet.plan_region)
     try:  # draw piers / columns roughly to scale
         scale, _ = drawing_scale(src[idx], Geometry(src[idx]))
@@ -3194,6 +3201,24 @@ def _build_markup_pdf(
     overflow: list[list[str]] = []  # each sheet's notes block, for the SHEET NOTES pages
     warnings: list[str] = []
     meta.calc_spans = _calc_spans(design)
+    # One crop per drawing page for the plan sheets on it (each tightened to its own mark-up would
+    # cut the building differently on each - e.g. the roof sheet missing a wing).
+    for kind_, sh in sheets.items():
+        if kind_ == SheetKind.ARTICULATION:
+            continue
+        try:
+            probe = sh.model_copy(deep=True)
+            _fit_region(probe)
+            _tighten_region(probe)
+            r = probe.plan_region
+            x1, x2 = sorted((r.x1, r.x2))
+            y1, y2 = sorted((r.y1, r.y2))
+            pidx = min(max(sh.source_page_number, 1), src.page_count) - 1
+            c = meta.page_crops.get(pidx)
+            meta.page_crops[pidx] = (x1, y1, x2, y2) if c is None else \
+                (min(c[0], x1), min(c[1], y1), max(c[2], x2), max(c[3], y2))
+        except Exception as e:
+            warnings.append(f"{SHEET_TITLES[kind_]}: shared plan crop not set ({e})")
     plan_pages = {k: sheets[k].source_page_number for k in (SheetKind.ROOF, SheetKind.WALLS, SheetKind.FOUNDATION,
                                                              SheetKind.FOOTINGS, SheetKind.FLOOR) if k in sheets}
     if len(set(plan_pages.values())) > 1:

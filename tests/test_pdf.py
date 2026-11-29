@@ -359,3 +359,23 @@ def test_callouts_with_their_end_out_in_the_margin_are_still_placed():
     out, _ = P.build_markup_pdf(src.tobytes(), "T", None, None, {K.ROOF: s}, calc_sheet=False)
     page = pymupdf.open(stream=out)[0]
     assert sum(a.info.get("subject") == "Call-out" for a in page.annots()) == 4
+
+
+def test_plan_sheets_on_one_page_share_one_crop():
+    """markup 58: the roof sheet was cropped to its own mark-up and cut through the west wing -
+    every plan sheet on the same drawing page now uses the union crop."""
+    import pymupdf
+    from app import pdf as P
+    from app.schemas import Box
+    from app.schemas import SheetKind as K
+    src = pymupdf.open()
+    src.new_page(width=1190, height=842)
+    walls = _sheet([_el("member", "L1", 150, 300, 300, 300), _el("member", "L2", 900, 500, 1000, 500),
+                    _el("bracing", "h(b) - 900", 150, 500, 200, 500)])
+    roof = _sheet([_el("member", "R1", 600, 300, 1000, 300), _el("member", "VB1", 900, 350, 1000, 350),
+                   _el("column", "C1", 1000, 500)])
+    for s in (walls, roof):
+        s.plan_region = Box(x1=0, y1=0, x2=1, y2=1)
+    P.build_markup_pdf(src.tobytes(), "T", None, None, {K.ROOF: roof, K.WALLS: walls}, calc_sheet=False)
+    assert roof.plan_region == walls.plan_region
+    assert roof.plan_region.x1 < 150 / 1190  # the west of the building is on the roof sheet too
