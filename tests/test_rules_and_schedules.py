@@ -1136,3 +1136,38 @@ def test_no_engaged_piers_on_a_garage_slab_edge():
     eps = [round(e.start.x, 2) for e in s.elements if e.kind == "pier" and e.tag == "EP1"]
     assert eps == [0.7]  # only the end on the brick base wall
     assert any(e.kind == "callout" and "WALL PLATE" in e.text for e in s.elements)
+
+
+def test_base_wall_height_against_office_practice():
+    from app import office_checks
+
+    def sheet(*texts):
+        return MarkupSheet.model_construct(
+            source_page_number=1, plan_region=Box(x1=0, y1=0, x2=1, y2=1),
+            elements=[Element(kind="callout", tag="", start=Point(x=0.1, y=0.1), end=Point(x=0.1, y=0.1), text=t)
+                      for t in texts], schedule=[], legend=[], notes=[], classification="", schedule_title="",
+            legend_title="")
+    t = "FOOTING & FLOOR PLAN"
+    assert office_checks.base_wall_height(sheet("BRICK BASE WALL UP TO ABOUT 1.2 M HIGH. TYPICAL."), t) == []
+    two = office_checks.base_wall_height(sheet("BRICK BASE WALL UP TO ABOUT 2.0 M HIGH AT THE NE CORNER."), t)
+    assert two and "double brick" in two[0]
+    assert office_checks.base_wall_height(sheet("BRICK BASE WALL UP TO ABOUT 2.0 M HIGH.",
+                                                "DOUBLE BRICK BASE WALL WHERE OVER 1500 HIGH. TYPICAL."), t) == []
+    over = office_checks.base_wall_height(sheet("BRICK BASE WALL UP TO ABOUT 2.55 M HIGH AT NE CORNER."), t)
+    assert over and "by the engineer" in over[0]
+
+
+def test_as4773_note_when_not_supplied():
+    from app.pipeline import AS4773_NOTE, office_notes
+    s = MarkupSheet.model_construct(source_page_number=1, plan_region=Box(x1=0, y1=0, x2=1, y2=1),
+                                    elements=[Element(kind="pier", tag="EP1", start=Point(x=0.5, y=0.5),
+                                                      end=Point(x=0.5, y=0.5), text="")],
+                                    schedule=[], legend=[], notes=[], classification="", schedule_title="",
+                                    legend_title="")
+    office_notes(K.FOUNDATION, s, ["AS 1684.2-2021 Section 9"])
+    office_notes(K.FOUNDATION, s, ["AS 1684.2-2021 Section 9"])  # once
+    assert sum(AS4773_NOTE in n for n in s.notes) == 1
+    s2 = s.model_copy(deep=True)
+    s2.notes = []
+    office_notes(K.FOUNDATION, s2, ["AS 4773.1-2015 Masonry in small buildings (pages 20-31)"])
+    assert not any("4773" in n for n in s2.notes)  # supplied: Claude cites it instead
