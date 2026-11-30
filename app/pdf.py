@@ -1914,7 +1914,11 @@ def _snap_to_drawing(src_page: pymupdf.Page, sheet: MarkupSheet, title: str) -> 
     except Exception as e:
         warnings.append(f"{title}: bearer / footing check skipped ({e})")
     try:
-        warnings += _lintel_checks(geo, sheet, pts, title)
+        try:
+            lint_scale = drawing_scale(src_page, geo)[0]
+        except Exception:
+            lint_scale = None
+        warnings += _lintel_checks(geo, sheet, pts, title, lint_scale)
     except Exception as e:
         warnings.append(f"{title}: lintel checks skipped ({e})")
     try:
@@ -2464,7 +2468,7 @@ def _floor_bearers_vs_footings(sheet: MarkupSheet, page: pymupdf.Page, idx: int,
 _STEEL = re.compile(r"\b(UA|EA|FL|PFC|UB|UC|SHS|RHS|CHS|STEEL)\b", re.I)
 
 
-def _lintel_checks(geo: Geometry, sheet: MarkupSheet, pts, title: str) -> list[str]:
+def _lintel_checks(geo: Geometry, sheet: MarkupSheet, pts, title: str, scale: int | None = None) -> list[str]:
     """Lintels after snapping: two on the same opening (one tag per member). A timber lintel
     drawn exactly over a steel one is dropped; other overlaps are named."""
     spec = {s.tag.strip().upper(): s.text for s in sheet.schedule}
@@ -2478,6 +2482,9 @@ def _lintel_checks(geo: Geometry, sheet: MarkupSheet, pts, title: str) -> list[s
     def steel(e):
         return bool(_STEEL.search(f"{spec.get(e.tag.strip().upper(), '')} {e.text}"))
 
+    # The same opening: on one wall line, or in two leaves side by side (a new stud wall built
+    # against an existing brick wall at a widened opening - markup 62's L2 beside L6).
+    reach = max(8.0, mm_to_pt(400, scale)) if scale else 12.0
     out, drop = [], set()
     idx = [i for i, e in enumerate(sheet.elements) if _is_lintel(e)]
     for n, i in enumerate(idx):
@@ -2486,7 +2493,7 @@ def _lintel_checks(geo: Geometry, sheet: MarkupSheet, pts, title: str) -> list[s
                 continue
             (h1, c1, l1, r1), (h2, c2, l2, r2) = line(sheet.elements[i]), line(sheet.elements[j])
             ov = min(r1, r2) - max(l1, l2)
-            if h1 != h2 or abs(c1 - c2) > 8 or ov <= 0.5 * min(r1 - l1, r2 - l2):
+            if h1 != h2 or abs(c1 - c2) > reach or ov <= 0.5 * min(r1 - l1, r2 - l2):
                 continue
             ei, ej = sheet.elements[i], sheet.elements[j]
             if steel(ei) != steel(ej) and ov >= 0.8 * max(r1 - l1, r2 - l2):

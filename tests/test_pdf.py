@@ -392,3 +392,17 @@ def test_bored_pier_beside_an_engaged_pier_is_removed_corners_kept():
     out = P._piers_to_engaged(s, pg, "FOOTINGS")
     left = sorted(round(e.start.x * 1190) for e in s.elements if e.tag == "P1")
     assert left == [100, 430, 500] and out
+
+
+def test_timber_lintel_beside_a_steel_one_in_the_next_leaf_is_dropped():
+    """markup 62: L2 in the new link stud wall right beside L6 (2/100x75x8 UA) in the existing brick
+    wall, over the same widened hall opening - one opening, one lintel."""
+    import pymupdf
+    from app import pdf as P
+    els = [_el("member", "L2", 663.5, 334, 663.5, 376), _el("member", "L6", 674.7, 334, 674.7, 376),
+           _el("member", "L2", 596, 334, 596, 376)]  # another opening, another wall - stays
+    s = _sheet(els, [("L2", "120x35 F17/LVL LINTEL"), ("L6", "2/100x75x8 UA STEEL LINTEL")])
+    pts = lambda e: (pymupdf.Point(e.start.x * 1190, e.start.y * 842), pymupdf.Point(e.end.x * 1190, e.end.y * 842))
+    out = P._lintel_checks(None, s, pts, "WALLS")
+    assert sorted((e.tag, round(e.start.x * 1190)) for e in s.elements) == [("L2", 596), ("L6", 675)]
+    assert any("L2 removed" in o for o in out)
