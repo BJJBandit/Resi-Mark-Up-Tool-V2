@@ -379,3 +379,16 @@ def test_plan_sheets_on_one_page_share_one_crop():
     P.build_markup_pdf(src.tobytes(), "T", None, None, {K.ROOF: roof, K.WALLS: walls}, calc_sheet=False)
     assert roof.plan_region == walls.plan_region
     assert roof.plan_region.x1 < 150 / 1190  # the west of the building is on the roof sheet too
+
+
+def test_bored_pier_beside_an_engaged_pier_is_removed_corners_kept():
+    import pymupdf
+    from app import pdf as P
+    pg = pymupdf.open().new_page(width=1190, height=842)
+    els = [_el("member", "SF1", 100, 200, 500, 200), _el("member", "SF1", 500, 200, 500, 400)]
+    els += [_el("pier", "EP1", x, 200) for x in (200, 260, 320)]  # bearer ends about 1.8 m apart
+    els += [_el("pier", "P1", x, 200) for x in (100, 210, 430, 500)]  # corner, beside EP, clear of EPs, corner
+    s = _sheet(els)
+    out = P._piers_to_engaged(s, pg, "FOOTINGS")
+    left = sorted(round(e.start.x * 1190) for e in s.elements if e.tag == "P1")
+    assert left == [100, 430, 500] and out

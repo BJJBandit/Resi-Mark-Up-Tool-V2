@@ -2357,6 +2357,71 @@ def _bearers_off_base_walls(sheet: MarkupSheet, pts, put, title: str, reach: flo
     return out
 
 
+def _piers_to_engaged(sheet: MarkupSheet, page: pymupdf.Page, title: str) -> list[str]:
+    """Bored piers on a perimeter footing next to an engaged pier: every engaged pier (at each
+    bearer end) stands on its own P1, so a separate P1 drawn within about 900 mm of one on the same
+    footing is a duplicate just off the bearer - removed. Corner piers stay, and so does any pier
+    whose removal would leave more than 3000 between supports along the footing."""
+    w, h = page.rect.width, page.rect.height
+
+    def P_(e):
+        return pymupdf.Point(e.start.x * w, e.start.y * h)
+
+    eps = [P_(e) for e in sheet.elements if e.kind == "pier" and _prefix(e.tag) == "EP"]
+    if not eps:
+        return []
+    try:
+        scale = drawing_scale(page, Geometry(page))[0]
+    except Exception:
+        scale = None
+    near = mm_to_pt(900, scale) if scale else 25.0
+    gap_max = mm_to_pt(3000, scale) if scale else 85.0
+    foots = [(pymupdf.Point(e.start.x * w, e.start.y * h), pymupdf.Point(e.end.x * w, e.end.y * h))
+             for e in sheet.elements if e.kind == "member" and _prefix(e.tag) in ("SF", "EB")]
+    ends = [p for a, b in foots for p in (a, b)]
+
+    def on_line(p, a, b, tol=4.0):
+        d = b - a
+        L2 = d.x * d.x + d.y * d.y
+        if L2 < 1e-6:
+            return None
+        t = ((p - a).x * d.x + (p - a).y * d.y) / L2
+        if -0.02 <= t <= 1.02 and abs(p - (a + d * t)) <= tol:
+            return t * (L2 ** 0.5)
+        return None
+
+    drop = set()
+    for k, e in enumerate(sheet.elements):
+        if e.kind != "pier" or _prefix(e.tag) != "P":
+            continue
+        p = P_(e)
+        if any(abs(p - c) <= 6 for c in ends):
+            continue  # a corner / step pier
+        for a, b in foots:
+            t = on_line(p, a, b)
+            if t is None:
+                continue
+            here = [on_line(q, a, b) for q in eps]
+            here = [x for x in here if x is not None]
+            if not here or min(abs(x - t) for x in here) > near:
+                break
+            # supports left along this footing without it: its ends, the engaged piers and the
+            # other bored piers still standing
+            others = [on_line(P_(o), a, b) for j, o in enumerate(sheet.elements)
+                      if j != k and j not in drop and o.kind == "pier" and _prefix(o.tag) == "P"]
+            stops = sorted([0.0, abs(b - a)] + here + [x for x in others if x is not None])
+            lo = max([s for s in stops if s <= t], default=0.0)
+            hi = min([s for s in stops if s >= t], default=abs(b - a))
+            if hi - lo <= gap_max:
+                drop.add(k)
+            break
+    if not drop:
+        return []
+    sheet.elements = [e for k, e in enumerate(sheet.elements) if k not in drop]
+    return [f"{title}: {len(drop)} bored pier(s) beside engaged piers removed - each engaged pier at a bearer "
+            "end stands on its own P1, so the piers now line up with the bearers"]
+
+
 def _floor_bearers_vs_footings(sheet: MarkupSheet, page: pymupdf.Page, idx: int, footings, title: str) -> list[str]:
     """A floor sheet without its own strip footings (separate footing sheet, same page): its
     bearers are checked against the footing sheet's strip footings / edge beams."""
@@ -2898,6 +2963,10 @@ def _markup_sheet(out, src, meta: SheetMeta, kind: SheetKind, sheet: MarkupSheet
             warnings += _floor_bearers_vs_footings(sheet, src[idx], idx, meta.footings, SHEET_TITLES[kind])
         except Exception as e:
             warnings.append(f"{dwg_no}: bearers not checked against the footing sheet ({e})")
+        try:
+            warnings += _piers_to_engaged(sheet, src[idx], SHEET_TITLES[kind])
+        except Exception as e:
+            warnings.append(f"{dwg_no}: bored piers not matched to the engaged piers ({e})")
         try:
             warnings += _sync_columns(sheet, idx, meta.columns, SHEET_TITLES[kind])
         except Exception as e:
