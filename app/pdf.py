@@ -3002,6 +3002,7 @@ def _markup_sheet(out, src, meta: SheetMeta, kind: SheetKind, sheet: MarkupSheet
         warnings += office_checks.footing_practice(sheet, SHEET_TITLES[kind])
         warnings += office_checks.external_slabs(sheet, SHEET_TITLES[kind])
         warnings += office_checks.stringers(sheet, SHEET_TITLES[kind])
+        warnings += office_checks.base_wall_height(sheet, SHEET_TITLES[kind])
     except Exception:
         pass
     if kind == SheetKind.WALLS:

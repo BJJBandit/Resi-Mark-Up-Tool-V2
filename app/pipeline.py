@@ -108,12 +108,22 @@ def _norm(note: str) -> str:
 DOME_NOTE = "DOME TOP OF PIERS TO PREVENT PONDING. TYPICAL."
 
 
-def office_notes(kind: SheetKind, sheet: MarkupSheet) -> None:
-    """Standing office notes the sheet always carries (office_rules.md): footing sheets with
-    piers - 'DOME TOP OF PIERS TO PREVENT PONDING. TYPICAL.' (once, whatever Claude wrote)."""
-    if kind in (SheetKind.FOUNDATION, SheetKind.FOOTINGS) and any(e.kind == "pier" for e in sheet.elements):
+AS4773_NOTE = "ENGAGED PIERS AND BRICK BASE WALLS TO AS 4773.1 - ENGINEER TO CONFIRM."
+
+
+def office_notes(kind: SheetKind, sheet: MarkupSheet, references: list[str] | None = None) -> None:
+    """Standing office notes the sheet always carries (office_rules.md), once, whatever Claude
+    wrote: footing sheets with piers - 'DOME TOP OF PIERS TO PREVENT PONDING. TYPICAL.'; footing
+    sheets with engaged piers when AS 4773.1 was not supplied - the AS 4773.1 engineer check."""
+    if kind not in (SheetKind.FOUNDATION, SheetKind.FOOTINGS):
+        return
+    if any(e.kind == "pier" for e in sheet.elements):
         if not any("DOME" in n.upper() and "PIER" in n.upper() for n in sheet.notes):
             sheet.notes.append(f"-{DOME_NOTE}")
+    has_ep = any(e.kind == "pier" and re.match(r"EP\d*$", e.tag.strip().upper()) for e in sheet.elements)
+    supplied = any(re.search(r"4773", r or "") for r in (references or []))
+    if has_ep and not supplied and not any("4773" in n and "CONFIRM" in n.upper() for n in sheet.notes):
+        sheet.notes.append(f"-{AS4773_NOTE}")
 
 
 DOUBLE_LEDGER_RULE = (
@@ -1055,7 +1065,7 @@ def draft_pdf(job: JobInput, result: JobResult) -> tuple[bytes, int]:
     for kind, sheet in sheets.items():
         have = {_norm(n) for n in sheet.notes}
         sheet.notes += [_as_note(n) for n in job.sheet_notes if _norm(n) not in have]
-        office_notes(kind, sheet)
+        office_notes(kind, sheet, result.references)
         if job.double_ledger:
             double_ledgers(sheet)
         if job.details and kind != SheetKind.ARTICULATION:
@@ -1089,7 +1099,7 @@ def _build(job: JobInput, result: JobResult) -> None:
     for kind, sheet in result.sheets.items():
         have = {_norm(n) for n in sheet.notes}
         sheet.notes += [_as_note(n) for n in job.sheet_notes if _norm(n) not in have]
-        office_notes(kind, sheet)
+        office_notes(kind, sheet, result.references)
         if job.double_ledger:
             double_ledgers(sheet)
         if job.details and kind != SheetKind.ARTICULATION:

@@ -186,3 +186,35 @@ def stringers(sheet: MarkupSheet, title: str) -> list[str]:
     return [f"{title}: {' / '.join(n.lower() for n in named)} framed with no stringers - a ramp / sloping walkway / "
             "stair needs a sloping stringer (ST) each side on its own piers, the joists spanning across between "
             "them; it can't be ledgered to the level floor"]
+
+
+_BASE_WALL = re.compile(r"BASE\s+WALL|FOUNDATION\s+BRICKWORK|SUBFLOOR\s+(?:BRICK|WALL)|BRICK\s+FOUNDATION", re.I)
+_HEIGHT = re.compile(r"(\d+(?:\.\d+)?)\s*(M|MM)\b(?:\s+HIGH|\s+TALL|\s+DEEP)?", re.I)
+_DOUBLE = re.compile(r"DOUBLE\s+(?:BRICK|SKIN|LEAF)|230\s*(?:MM\s*)?(?:THICK\s+)?BRICK|2\s*/\s*110", re.I)
+
+
+def base_wall_height(sheet: MarkupSheet, title: str) -> list[str]:
+    """Office practice for brick base walls (office_rules.md): 110 brickwork with engaged piers up to
+    1500 high, double brick 1500 to 2400, over 2400 by the engineer. Heights stated on the sheet for a
+    base wall (callouts, notes, schedule: 'BRICK BASE WALL UP TO ABOUT 2.55 M HIGH') are checked."""
+    texts = [s.text for s in sheet.schedule] + [e.text or "" for e in sheet.elements if e.kind == "callout"] \
+        + list(sheet.notes)
+    worst = 0.0
+    for t in texts:
+        for sent in re.split(r"(?<=\.)\s+|\n", t or ""):
+            if not _BASE_WALL.search(sent) or not re.search(r"HIGH|HEIGHT|TALL", sent, re.I):
+                continue
+            for v, u in _HEIGHT.findall(sent):
+                mm = float(v) * (1000 if u.upper() == "M" else 1)
+                if 300 <= mm <= 6000:
+                    worst = max(worst, mm)
+    if worst <= 1500:
+        return []
+    if worst > 2400:
+        return [f"{title}: brick base wall up to about {worst / 1000:.2f} m high - over 2400 is by the engineer "
+                "(office practice: 110 to 1500, double brick 1500 to 2400); check the wall, its engaged piers and "
+                "AS 4773.1"]
+    if any(_DOUBLE.search(t or "") for t in texts):
+        return []
+    return [f"{title}: brick base wall up to about {worst / 1000:.2f} m high - over 1500 it is double brick (230) "
+            "with engaged piers (office practice); the sheet doesn't say so"]
