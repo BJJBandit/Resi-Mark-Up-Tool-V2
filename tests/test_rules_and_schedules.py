@@ -1113,3 +1113,26 @@ def test_veneer_mentioned_in_another_sentence_does_not_make_the_base_wall_non_be
     assert non_bearing_footings(sheet("SF2 UNDER THE BRICK VENEER SKIRT TO THE DECK. TYPICAL.")) == {"SF2"}
     assert non_bearing_footings(sheet("SF2 UNDER THE BRICK VENEER SKIRT. TYPICAL.",
                                       "SF2 UNDER LOADBEARING BRICK BASE WALL. TYPICAL.")) == set()
+
+
+def test_no_engaged_piers_on_a_garage_slab_edge():
+    """markup 61: the garage (S1 slab on block walls) was tagged SF1 like the brick base wall and got
+    engaged piers - a bearer ending on the garage wall sits on a wall plate instead."""
+    from app.pipeline import engaged_piers
+
+    def m(kind, tag, x1, y1, x2=None, y2=None):
+        return Element(kind=kind, tag=tag, start=Point(x=x1, y=y1),
+                       end=Point(x=x2 if x2 is not None else x1, y=y2 if y2 is not None else y1), text="")
+    els = [m("member", "S1", 0.10, 0.20, 0.30, 0.40),  # garage slab, corner to corner
+           m("member", "SF1", 0.10, 0.20, 0.30, 0.20), m("member", "SF1", 0.30, 0.20, 0.30, 0.40),
+           m("member", "SF1", 0.10, 0.40, 0.30, 0.40), m("member", "SF1", 0.10, 0.20, 0.10, 0.40),
+           m("member", "SF1", 0.30, 0.20, 0.70, 0.20), m("member", "SF1", 0.70, 0.20, 0.70, 0.40),
+           m("member", "SF1", 0.30, 0.40, 0.70, 0.40),
+           m("member", "B1", 0.30, 0.30, 0.70, 0.30)]  # bearer from the garage wall to the east base wall
+    s = MarkupSheet.model_construct(source_page_number=1, plan_region=Box(x1=0, y1=0, x2=1, y2=1), elements=els,
+                                    schedule=[], legend=[], notes=[], classification="", schedule_title="",
+                                    legend_title="")
+    engaged_piers(s, "FOOTINGS")
+    eps = [round(e.start.x, 2) for e in s.elements if e.kind == "pier" and e.tag == "EP1"]
+    assert eps == [0.7]  # only the end on the brick base wall
+    assert any(e.kind == "callout" and "WALL PLATE" in e.text for e in s.elements)

@@ -1173,9 +1173,24 @@ def _engaged_piers_along_walls(page, sheet: MarkupSheet, m: "PlanMap") -> int:
     line, untagged - EP1 typical) so no gap along a wall exceeds that. Returns how many."""
     if not m.mm_pt:
         return 0
-    from .pipeline import non_bearing_footings  # (late import: pipeline imports this module)
+    from .pipeline import non_bearing_footings, slab_boxes  # (late import: pipeline imports this module)
     skip = non_bearing_footings(sheet)
-    lines = [(p, q) for p, q, tag in m.masonry_lines if _prefix(tag) == "SF" and tag not in skip]
+    # Not along a slab's edge (a garage slab on block walls): no floor framing bears there.
+    boxes = [(m(Point(x=x1, y=y1)), m(Point(x=x2, y=y2))) for x1, y1, x2, y2 in slab_boxes(sheet)]
+
+    def slab_edge(p, q, tol=6.0):
+        for a, b in boxes:
+            x1, x2 = sorted((a.x, b.x))
+            y1, y2 = sorted((a.y, b.y))
+            if abs(p.y - q.y) <= tol and min(p.x, q.x) >= x1 - tol and max(p.x, q.x) <= x2 + tol and \
+                    min(abs((p.y + q.y) / 2 - y1), abs((p.y + q.y) / 2 - y2)) <= tol:
+                return True
+            if abs(p.x - q.x) <= tol and min(p.y, q.y) >= y1 - tol and max(p.y, q.y) <= y2 + tol and \
+                    min(abs((p.x + q.x) / 2 - x1), abs((p.x + q.x) / 2 - x2)) <= tol:
+                return True
+        return False
+    lines = [(p, q) for p, q, tag in m.masonry_lines
+             if _prefix(tag) == "SF" and tag not in skip and not slab_edge(p, q)]
     if not lines:
         return 0
     eps = [m(e.start) for e in sheet.elements if e.kind == "pier" and _prefix(e.tag) == "EP"]

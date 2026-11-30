@@ -707,6 +707,32 @@ def bearer_spacing(sheet: MarkupSheet, title: str) -> list[str]:
             "spacing"] if out else []
 
 
+def slab_boxes(sheet: MarkupSheet) -> list[tuple[float, float, float, float]]:
+    """The slabs on a sheet (a slab is drawn as ONE member corner to corner, tag S1 ...), as
+    normalised boxes (x1, y1, x2, y2)."""
+    out = []
+    for e in sheet.elements:
+        if e.kind == "member" and re.fullmatch(r"S\d+", e.tag.strip().upper()):
+            x1, x2 = sorted((e.start.x, e.end.x))
+            y1, y2 = sorted((e.start.y, e.end.y))
+            if x2 - x1 > 0.01 and y2 - y1 > 0.01:
+                out.append((x1, y1, x2, y2))
+    return out
+
+
+def on_slab_edge(a, b, boxes, tol: float = 0.012) -> bool:
+    """A footing line (normalised points with .x / .y) running along an edge of a slab box: the
+    slab edge / block wall of a garage slab, not a brick base wall carrying floor framing."""
+    for x1, y1, x2, y2 in boxes:
+        if abs(a.y - b.y) <= tol and min(a.x, b.x) >= x1 - tol and max(a.x, b.x) <= x2 + tol and \
+                any(abs((a.y + b.y) / 2 - y) <= tol for y in (y1, y2)):
+            return True
+        if abs(a.x - b.x) <= tol and min(a.y, b.y) >= y1 - tol and max(a.y, b.y) <= y2 + tol and \
+                any(abs((a.x + b.x) / 2 - x) <= tol for x in (x1, x2)):
+            return True
+    return False
+
+
 def engaged_piers(sheet: MarkupSheet, title: str, aspect: float = 1.414) -> list[str]:
     """Office practice: a bearer ending on a brick base wall (strip footing SF) bears on an
     engaged pier bonded into the wall, over a bored pier. Each such bearer end gets an EP1
@@ -714,8 +740,11 @@ def engaged_piers(sheet: MarkupSheet, title: str, aspect: float = 1.414) -> list
     # Strip footings under a veneer, skirt or other non-loadbearing masonry carry no bearers: no
     # engaged piers there.
     skirt = non_bearing_footings(sheet)
+    slabs = slab_boxes(sheet)
+    # A strip footing round a slab (a garage on block walls) is a slab edge: bearer ends there sit
+    # on a bolted wall plate, like an edge beam - no engaged piers.
     walls = [e for e in sheet.elements if e.kind == "member" and re.match(r"SF\d*$", e.tag.strip().upper())
-             and e.tag.strip().upper() not in skirt]
+             and e.tag.strip().upper() not in skirt and not on_slab_edge(e.start, e.end, slabs)]
     bearers = [e for e in sheet.elements if e.kind == "member" and re.match(r"B\d+$", e.tag.strip().upper())]
     if not walls or not bearers:
         return []
@@ -753,7 +782,8 @@ def engaged_piers(sheet: MarkupSheet, title: str, aspect: float = 1.414) -> list
             new_els.append(Element(kind="pier", tag="EP1", start=at, end=at, text=""))
             added += 1
     # Bearer ends on a blockwork / slab-edge wall (EB) bear on a bolted wall plate - say so once.
-    edge = [e for e in sheet.elements if e.kind == "member" and re.match(r"EB\d*$", e.tag.strip().upper())]
+    edge = [e for e in sheet.elements if e.kind == "member" and (re.match(r"EB\d*$", e.tag.strip().upper())
+            or (re.match(r"SF\d*$", e.tag.strip().upper()) and on_slab_edge(e.start, e.end, slabs)))]
     plated = False
     if edge and not any(e.kind == "callout" and re.search(r"WALL PLATE", e.text or "", re.I) for e in sheet.elements):
         for b in bearers:
