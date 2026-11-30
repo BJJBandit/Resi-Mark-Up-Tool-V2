@@ -73,8 +73,9 @@ checked before use. It is not for construction.
      every answer were No. Closing the pop-up leaves the review waiting; the status card has
      a button to reopen it.
 3. **Mark-up drawings.** Produces one PDF with:
-   - one marked-up sheet each for load paths, roof (rafters only, including the deck),
-     wall framing / racking / blockwork joints, footings (AS 2870) and floor framing or slab.
+   - one marked-up sheet each, in this order (SSK-1, SSK-2 ...): footings (AS 2870) and floor
+     framing or slab, wall framing / racking / blockwork joints, articulation joints, roof
+     (rafters only, including the deck), load paths.
      Footings and floor are one sheet ("FOOTING & FLOOR PLAN") or, if you
      tick **Footings (own sheet)** / **Floor framing / slab (own sheet)** instead, separate
      FOOTING PLAN and FLOOR FRAMING PLAN sheets (clearer on busy suspended-floor jobs, one

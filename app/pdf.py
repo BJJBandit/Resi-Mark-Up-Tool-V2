@@ -3251,6 +3251,12 @@ def _calc_sheet(out, meta: SheetMeta, lines: list[str]) -> None:
                       "Calculations")
 
 
+# The order the sheets go in the set (SSK-1, SSK-2 ...), as the engineers issue them: from the
+# ground up - footings & floor framing, wall framing, then roof framing.
+SHEET_ORDER = [SheetKind.FOUNDATION, SheetKind.FOOTINGS, SheetKind.FLOOR, SheetKind.WALLS, SheetKind.ARTICULATION,
+               SheetKind.ROOF, SheetKind.LOAD_PATHS]
+
+
 def build_markup_pdf(*args, arete_title_block: bool = False, **kwargs) -> tuple[bytes, list[str]]:
     """See _build_markup_pdf. Every drawing sheet is laid out to fit inside the office Arete A3
     title block's drawing area, whether or not the title block itself is added (so a set can go
@@ -3345,7 +3351,7 @@ def _build_markup_pdf(
         except Exception as e:
             warnings.append(f"{SHEET_TITLES[SheetKind.FLOOR]}: bearers not checked against the footing sheet ({e})")
     n = 1
-    for kind in SheetKind:
+    for kind in SHEET_ORDER:
         if kind not in sheets:
             continue
         dwg_no = f"SSK-{n}"

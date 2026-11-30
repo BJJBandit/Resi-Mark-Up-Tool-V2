@@ -406,3 +406,16 @@ def test_timber_lintel_beside_a_steel_one_in_the_next_leaf_is_dropped():
     out = P._lintel_checks(None, s, pts, "WALLS")
     assert sorted((e.tag, round(e.start.x * 1190)) for e in s.elements) == [("L2", 596), ("L6", 675)]
     assert any("L2 removed" in o for o in out)
+
+
+def test_sheets_in_order_floor_walls_roof():
+    import pymupdf
+    from app import pdf as P
+    from app.schemas import SheetKind as K
+    src = pymupdf.open()
+    src.new_page(width=1190, height=842)
+    sheets = {k: _sheet([_el("member", "B1", 200, 300, 600, 300)]) for k in (K.ROOF, K.WALLS, K.FOUNDATION)}
+    out, _ = P.build_markup_pdf(src.tobytes(), "T", None, None, sheets, calc_sheet=False)
+    doc = pymupdf.open(stream=out)
+    titles = [next(l for l in doc[i].get_text().splitlines() if "PLAN" in l) for i in range(3)]
+    assert titles == ["FOOTING & FLOOR PLAN", "WALL FRAMING PLAN", "ROOF FRAMING PLAN"]
