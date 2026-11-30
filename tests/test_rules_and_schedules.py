@@ -1094,3 +1094,22 @@ def test_ticked_title_block_and_notes_are_checked_in_the_pdf():
     plain = P.build_markup_pdf(src.tobytes(), "1 TEST ST", None, None, {K.WALLS: s}, calc_sheet=False)[0]
     missing = pipeline._check_options(job, plain)
     assert len(missing) == 2 and "Title block" in missing[0]
+
+
+def test_veneer_mentioned_in_another_sentence_does_not_make_the_base_wall_non_bearing():
+    """markup 60: 'SLAB EDGES ON SF1 ON P1 PIERS. BRICK VENEER OVER ON EXTERNAL FACES.' took every
+    engaged pier off the perimeter base wall."""
+    from app.pipeline import non_bearing_footings
+
+    def sheet(*texts):
+        return MarkupSheet.model_construct(
+            source_page_number=1, plan_region=Box(x1=0, y1=0, x2=1, y2=1),
+            elements=[Element(kind="callout", tag="", start=Point(x=0.1, y=0.1), end=Point(x=0.1, y=0.1), text=t)
+                      for t in texts], schedule=[], legend=[], notes=[], classification="", schedule_title="",
+            legend_title="")
+    assert non_bearing_footings(sheet(
+        "190 CORE-FILLED BLOCK RETAINING WALL TO GARAGE SLAB EDGES ON SF1 ON P1 PIERS. BRICK VENEER OVER ON "
+        "EXTERNAL FACES. TYPICAL.")) == set()
+    assert non_bearing_footings(sheet("SF2 UNDER THE BRICK VENEER SKIRT TO THE DECK. TYPICAL.")) == {"SF2"}
+    assert non_bearing_footings(sheet("SF2 UNDER THE BRICK VENEER SKIRT. TYPICAL.",
+                                      "SF2 UNDER LOADBEARING BRICK BASE WALL. TYPICAL.")) == set()

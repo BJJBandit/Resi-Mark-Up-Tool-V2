@@ -676,10 +676,20 @@ def non_bearing_footings(sheet: MarkupSheet) -> set[str]:
     out = {s.tag.strip().upper() for s in sheet.schedule
            if re.match(r"SF\d*$", s.tag.strip().upper()) and _NON_BEARING.search(s.text)}
     texts = [e.text or "" for e in sheet.elements if e.kind == "callout"] + list(sheet.notes)
-    for t in texts:
-        if _NON_BEARING.search(t) and not re.search(r"ENGAGED\s+PIER", t, re.I):
-            out |= set(re.findall(r"\b(SF\d+)\b", t.upper()))
-    return out
+    # Sentence by sentence: the veneer / skirt words must be in the same sentence as the tag
+    # ('...SLAB EDGES ON SF1 ON P1 PIERS. BRICK VENEER OVER ON EXTERNAL FACES.' says nothing about
+    # SF1 being a veneer footing - markup 60 lost every engaged pier to that).
+    sentences = [x for t in texts for x in re.split(r"(?<=\.)\s+|\n", t.upper()) if x.strip()]
+    for t in sentences:
+        if _NON_BEARING.search(t) and not re.search(r"ENGAGED\s+PIER", t):
+            out |= set(re.findall(r"\b(SF\d+)\b", t))
+    # A footing anything says carries the (loadbearing) brick base wall is a bearing footing.
+    bearing = set()
+    for t in sentences + [f"{s.tag.upper()} {s.text.upper()}" for s in sheet.schedule]:
+        if re.search(r"BASE\s+WALL|(?<!NON-)(?<!NON )LOADBEARING|ENGAGED\s+PIER", t) and not re.search(
+                r"NON[- ]?LOADBEARING|NOT\s+(?:A\s+)?LOADBEARING", t):
+            bearing |= set(re.findall(r"\b(SF\d+)\b", t))
+    return out - bearing
 BEARER_PLATE_NOTE = ("BEARERS BEAR ON 190 BLOCKWORK / SLAB EDGE VIA 90x45 F7 TP WALL PLATE, M12 CHEMSET ANCHORS AT "
                      "MAX 900 CTRS. TYPICAL.")
 _PIER_CTRS = re.compile(r"\s*(?:AT|@)\s*(?:MAX\.?\s*)?\d{3,4}\s*(?:mm\s*)?(?:MAX\.?\s*)?PIER\s+(?:CTRS|CENTRES)", re.I)
