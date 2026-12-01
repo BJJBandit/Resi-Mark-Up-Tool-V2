@@ -2386,13 +2386,41 @@ def _piers_to_engaged(sheet: MarkupSheet, page: pymupdf.Page, title: str) -> lis
     def P_(e):
         return pymupdf.Point(e.start.x * w, e.start.y * h)
 
-    eps = [P_(e) for e in sheet.elements if e.kind == "pier" and _prefix(e.tag) == "EP"]
-    if not eps:
+    if not any(e.kind == "pier" and _prefix(e.tag) == "EP" for e in sheet.elements):
         return []
     try:
         scale = drawing_scale(page, Geometry(page))[0]
     except Exception:
         scale = None
+    foots0 = [(pymupdf.Point(e.start.x * w, e.start.y * h), pymupdf.Point(e.end.x * w, e.end.y * h))
+              for e in sheet.elements if e.kind == "member" and _prefix(e.tag) in ("SF", "EB")]
+
+    def off_wall(p):
+        best = 1e9
+        for a, b in foots0:
+            d = b - a
+            L2 = d.x * d.x + d.y * d.y
+            t = 0.0 if L2 < 1e-9 else max(0.0, min(1.0, ((p - a).x * d.x + (p - a).y * d.y) / L2))
+            best = min(best, abs(p - (a + d * t)))
+        return best
+
+    # Two engaged piers at one spot (one lined up on the bearer end, one left where Claude put it):
+    # one engaged pier - the one on the wall line is kept.
+    twin = mm_to_pt(400, scale) if scale else 8.0
+    ep_idx = sorted((k for k, e in enumerate(sheet.elements) if e.kind == "pier" and _prefix(e.tag) == "EP"),
+                    key=lambda k: off_wall(P_(sheet.elements[k])))
+    kept, dup = [], set()
+    for k in ep_idx:
+        p = P_(sheet.elements[k])
+        if any(abs(p - q) <= twin for q in kept):
+            dup.add(k)
+        else:
+            kept.append(p)
+    out_dup = []
+    if dup:
+        sheet.elements = [e for k, e in enumerate(sheet.elements) if k not in dup]
+        out_dup = [f"{title}: {len(dup)} doubled engaged pier(s) merged (two drawn at one bearer end)"]
+    eps = [P_(e) for e in sheet.elements if e.kind == "pier" and _prefix(e.tag) == "EP"]
     near = mm_to_pt(900, scale) if scale else 25.0
     gap_max = mm_to_pt(3000, scale) if scale else 85.0
     foots = [(pymupdf.Point(e.start.x * w, e.start.y * h), pymupdf.Point(e.end.x * w, e.end.y * h))
@@ -2435,9 +2463,9 @@ def _piers_to_engaged(sheet: MarkupSheet, page: pymupdf.Page, title: str) -> lis
                 drop.add(k)
             break
     if not drop:
-        return []
+        return out_dup
     sheet.elements = [e for k, e in enumerate(sheet.elements) if k not in drop]
-    return [f"{title}: {len(drop)} bored pier(s) beside engaged piers removed - each engaged pier at a bearer "
+    return out_dup + [f"{title}: {len(drop)} bored pier(s) beside engaged piers removed - each engaged pier at a bearer "
             "end stands on its own P1, so the piers now line up with the bearers"]
 
 

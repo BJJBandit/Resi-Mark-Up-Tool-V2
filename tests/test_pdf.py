@@ -419,3 +419,16 @@ def test_sheets_in_order_floor_walls_roof():
     doc = pymupdf.open(stream=out)
     titles = [next(l for l in doc[i].get_text().splitlines() if "PLAN" in l) for i in range(3)]
     assert titles == ["FOOTING & FLOOR PLAN", "WALL FRAMING PLAN", "ROOF FRAMING PLAN"]
+
+
+def test_doubled_engaged_pier_at_a_bearer_end_is_merged():
+    """markup 63: two engaged piers 9 pt apart at the end of the east bearer - the one on the wall
+    line stays."""
+    import pymupdf
+    from app import pdf as P
+    pg = pymupdf.open().new_page(width=1190, height=842)
+    s = _sheet([_el("member", "SF1", 300, 470, 650, 470), _el("member", "B1", 578.5, 190, 578.5, 470),
+                _el("pier", "EP1", 578.5, 470), _el("pier", "EP1", 584, 475), _el("pier", "EP1", 462, 470)])
+    out = P._piers_to_engaged(s, pg, "FOOTINGS")
+    eps = sorted((round(e.start.x * 1190, 1), round(e.start.y * 842, 1)) for e in s.elements if e.tag == "EP1")
+    assert eps == [(462.0, 470.0), (578.5, 470.0)] and any("merged" in o for o in out)
