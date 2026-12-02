@@ -140,6 +140,7 @@ def office_notes(kind: SheetKind, sheet: MarkupSheet, references: list[str] | No
                 sheet.schedule[i] = item.model_copy(update={"text": EP_TEXT})
         if not any("5.2.6" in n for n in sheet.notes):
             sheet.notes.append(f"-{EP_NCC_NOTE}")
+    strip_footing_pier_spacing(sheet)
 
 
 DOUBLE_LEDGER_RULE = (
@@ -691,8 +692,36 @@ def wet_area_on_slab(design: DesignAssessment, sheet: MarkupSheet, title: str) -
     return [f"{title}: wet area on an existing suspended slab - set-down / screed note added (engineer to confirm)"]
 
 
-EP_TEXT = ("350 WIDE (ALONG THE WALL) x 230 BRICK ENGAGED PIER BONDED INTO BASE WALL, ON P1 (NCC 2022 HOUSING "
+EP_TEXT = ("350 WIDE (ALONG THE WALL) x 230 BRICK ENGAGED PIER BONDED INTO BASE WALL (NCC 2022 HOUSING "
            "PROVISIONS 5.2.6)")
+# The engineers' typical base-wall note (31 Pulfers Rd, Bruny Island ENG MUPS): the engaged piers
+# along the wall and under the openings are this note, not drawn one by one.
+BASE_WALL_NOTE = ("110 BRICK BASE WALL WITH ENGAGED PIERS AT MAX 1800 CTRS AND UNDER EACH SIDE OF EVERY WINDOW / "
+                  "DOOR OPENING AND CONCENTRATED LOAD, TO MAX 1500 HIGH. WHERE GREATER THAN 1500 PROVIDE DOUBLE "
+                  "BRICK TO MAX 2400 TOTAL HEIGHT. TYPICAL.")
+_P1_1800 = re.compile(r"(BORED PIERS?\b[^.]*?\bMAX\s*)1800(\s*(?:MM\s*)?(?:CTRS|CENTRES))", re.I)
+
+
+def strip_footing_pier_spacing(sheet: MarkupSheet) -> int:
+    """Office practice: bored piers under strip footings / edge beams at corners, steps, AJs and MAX
+    3000 centres (markup 67's 'P1 450 DIA BORED PIERS AT MAX 1800 CTRS AND AT CORNERS'). P schedule
+    lines and callouts saying 1800 with corners / footing are put back to 3000. Returns how many."""
+    n = 0
+
+    def fix(text: str) -> str:
+        nonlocal n
+        if not re.search(r"CORNER|FOOTING|EDGE BEAM", text, re.I):
+            return text
+        new = _P1_1800.sub(r"\g<1>3000\g<2>", text)
+        n += new != text
+        return new
+    for i, item in enumerate(sheet.schedule):
+        if re.match(r"P\d*$", item.tag.strip().upper()):
+            sheet.schedule[i] = item.model_copy(update={"text": fix(item.text)})
+    for i, e in enumerate(sheet.elements):
+        if e.text and (re.match(r"P\d*$", e.tag.strip().upper()) or re.match(r"\s*P\d+\b", e.text.upper())):
+            sheet.elements[i] = e.model_copy(update={"text": fix(e.text)})
+    return n
 EP_NCC_NOTE = ("ENGAGED PIERS TO NCC 2022 HOUSING PROVISIONS 5.2.6: MAX 1.2 M HIGH, MAX 3 M CENTRES, 350 WIDE - WIDER "
                "THAN THE BEARER DEPTH, UNDER EACH SIDE OF WINDOW AND DOOR OPENINGS AND UNDER CONCENTRATED ROOF LOADS "
                "(GIRDER TRUSSES, ROOF BEAMS), SINGLE STOREY WITH ROOF FRAMING SPAN MAX 12 M, TIED (TIES TO 5.6.5) OR "
@@ -767,7 +796,7 @@ def on_slab_edge(a, b, boxes, tol: float = 0.012) -> bool:
 
 def engaged_piers(sheet: MarkupSheet, title: str, aspect: float = 1.414) -> list[str]:
     """Office practice: a bearer ending on a brick base wall (strip footing SF) bears on an
-    engaged pier bonded into the wall, over a bored pier. Each such bearer end gets an EP1
+    engaged pier bonded into the wall (no bored pier of its own - office practice). Each such bearer end gets an EP1
     (an existing pier there is re-tagged), and EP1 goes in the schedule. Returns warnings."""
     # Strip footings under a veneer, skirt or other non-loadbearing masonry carry no bearers: no
     # engaged piers there.

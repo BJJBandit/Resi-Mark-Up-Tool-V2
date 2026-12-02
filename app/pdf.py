@@ -421,11 +421,11 @@ def _arrow(page, a, b, colour, width, subject, content="", head: float = ARROW_H
     ln.update()
 
 
-def _rect(page, r, colour, width, subject, fill=None, dashes=None, clouds=-1) -> None:
+def _rect(page, r, colour, width, subject, fill=None, dashes=None, clouds=-1, content=None) -> None:
     a = page.add_rect_annot(r)
     a.set_border(width=width, dashes=dashes, clouds=clouds)
     a.set_colors(stroke=colour, fill=fill)
-    _info(a, subject)
+    _info(a, subject, *([content] if content else []))
     a.update()
 
 
@@ -1164,65 +1164,22 @@ def _masonry_tags(sheet: MarkupSheet) -> set[str]:
     return out
 
 
-EP_MAX_MM = float(os.environ.get("ENGAGED_PIER_SPACING_MM", "1800"))
 # An opening-side / point-load engaged pier within this of another on the same wall is the same pier.
 EP_MERGE_MM = float(os.environ.get("ENGAGED_PIER_MERGE_MM", "900"))
 
 
 def _engaged_piers_along_walls(page, sheet: MarkupSheet, m: "PlanMap") -> int:
-    """Office practice (as the engineers draw it): brick base walls (on SF strip footings) have
-    engaged piers at max 1800 centres - not veneers / skirts that carry no floor framing. Adds the in-between ones (filled rectangles on the wall
-    line, untagged - EP1 typical) so no gap along a wall exceeds that. Returns how many."""
-    if not m.mm_pt:
-        return 0
-    from .pipeline import non_bearing_footings, slab_boxes  # (late import: pipeline imports this module)
+    """Office practice (31 Pulfers Rd, Bruny Island ENG MUPS): only the bearer-end engaged piers are
+    drawn; the rest along a loadbearing brick base wall (SF) - max 1800 centres, under each side of
+    every opening (NCC 5.2.6) - are a typical note, not drawn one by one. Adds that note once when
+    the sheet has a loadbearing base wall. Draws nothing; returns 0."""
+    from .pipeline import BASE_WALL_NOTE, non_bearing_footings  # (late import: pipeline imports this module)
     skip = non_bearing_footings(sheet)
-    # Not along a slab's edge (a garage slab on block walls): no floor framing bears there.
-    boxes = [(m(Point(x=x1, y=y1)), m(Point(x=x2, y=y2))) for x1, y1, x2, y2 in slab_boxes(sheet)]
-
-    def slab_edge(p, q, tol=6.0):
-        for a, b in boxes:
-            x1, x2 = sorted((a.x, b.x))
-            y1, y2 = sorted((a.y, b.y))
-            if abs(p.y - q.y) <= tol and min(p.x, q.x) >= x1 - tol and max(p.x, q.x) <= x2 + tol and \
-                    min(abs((p.y + q.y) / 2 - y1), abs((p.y + q.y) / 2 - y2)) <= tol:
-                return True
-            if abs(p.x - q.x) <= tol and min(p.y, q.y) >= y1 - tol and max(p.y, q.y) <= y2 + tol and \
-                    min(abs((p.x + q.x) / 2 - x1), abs((p.x + q.x) / 2 - x2)) <= tol:
-                return True
-        return False
-    lines = [(p, q) for p, q, tag in m.masonry_lines
-             if _prefix(tag) == "SF" and tag not in skip and not slab_edge(p, q)]
-    if not lines:
+    if not any(_prefix(tag) == "SF" and tag not in skip for _, _, tag in m.masonry_lines):
         return 0
-    eps = [m(e.start) for e in sheet.elements if e.kind == "pier" and _prefix(e.tag) == "EP"]
-    gap = EP_MAX_MM * m.mm_pt
-    hl = _scaled(m, EP_ALONG_MM / 2, 2.2, 1.4, 6.0)
-    added = 0
-    for p, q in lines:
-        d = q - p
-        L = abs(d)
-        if L < 1:
-            continue
-        u = d / L
-        on = sorted({0.0, L} | {t for a in eps
-                                if -hl <= (t := (a - p).x * u.x + (a - p).y * u.y) <= L + hl
-                                and abs((a - p).x * -u.y + (a - p).y * u.x) <= 6})
-        horiz = abs(u.x) >= abs(u.y)
-        for t0, t1 in zip(on, on[1:]):
-            if (t1 - t0) <= gap:
-                continue
-            n = int(-(-(t1 - t0) // gap)) - 1  # extra piers so each space is <= gap
-            for k in range(1, n + 1):
-                c = p + u * (t0 + (t1 - t0) * k / (n + 1))
-                rect = _ep_rect(m, c, horiz)
-                _rect(page, rect, RED, 0.5, "Engaged Pier", fill=RED)
-                m.boxes.append(rect)
-                added += 1
-    if added and not any("ENGAGED PIER" in n.upper() and "1800" in n for n in sheet.notes):
-        sheet.notes.append(f"-BRICK BASE WALLS WITH ENGAGED PIERS (EP1 TYPICAL) AT MAX {EP_MAX_MM:.0f} CTRS AND UNDER "
-                           "EVERY BEARER END.")
-    return added
+    if not any("ENGAGED PIER" in n.upper() and "1800" in n for n in sheet.notes):
+        sheet.notes.append(f"-{BASE_WALL_NOTE}")
+    return 0
 
 
 # Engaged piers supporting subfloor framing (NCC 2022 Housing Provisions 5.2.6): 350 wide along the
@@ -1251,8 +1208,8 @@ def _ep_rect(m: "PlanMap", a: pymupdf.Point, horiz: bool) -> pymupdf.Rect:
 
 def _engaged_pier(page, e: Element, a: pymupdf.Point, m: "PlanMap") -> None:
     """An engaged pier as the engineers draw it: a filled red rectangle on the wall, to scale -
-    350 along the wall, 230 deep from its outside face into the building - with its bored pier
-    dashed under it."""
+    350 along the wall, 230 deep from its outside face into the building. No bored pier of its own:
+    the strip footing's P1s are at corners, steps, AJs and max 3000 centres (office practice)."""
     horiz = True
     if m.masonry_lines:
         def dist(pq):
@@ -1264,15 +1221,10 @@ def _engaged_pier(page, e: Element, a: pymupdf.Point, m: "PlanMap") -> None:
         p, q = min(((p, q) for p, q, _ in m.masonry_lines), key=dist)
         horiz = abs(q.x - p.x) >= abs(q.y - p.y)
     rect = _ep_rect(m, a, horiz)
-    r = _scaled(m, PIER_DEFAULT_MM / 2, 6.0, 2.5, 16.0)
-    c = page.add_circle_annot(pymupdf.Rect(a.x - r, a.y - r, a.x + r, a.y + r))
-    c.set_border(width=1, dashes=[2, 2])
-    c.set_colors(stroke=RED)
-    _info(c, "Pier", e.text or e.tag)
-    c.update()
-    _rect(page, rect, RED, 0.5, "Engaged Pier", fill=RED)
-    m.boxes.append(rect | pymupdf.Rect(a.x - r, a.y - r, a.x + r, a.y + r))
+    _rect(page, rect, RED, 0.5, "Engaged Pier", fill=RED, content=e.text or e.tag)
+    m.boxes.append(rect)
     if e.tag:
+        r = max(rect.width, rect.height) / 2
         m.label_requests.append(("point", (a, r), e.tag, TAG_FS, RED, "Pier Tag"))
 
 
@@ -2616,9 +2568,9 @@ def pts_of(e: Element, w: float, h: float) -> tuple[pymupdf.Point, pymupdf.Point
 
 
 def _engaged_piers_at_openings(sheet: MarkupSheet, page: pymupdf.Page, idx: int, wall_points, title: str) -> list[str]:
-    """NCC 5.2.6: engaged piers under each side of every window / door opening and under concentrated
-    roof loads. Each lintel end (a jamb) and double stud / column on the wall sheet (same page) that
-    sits on a brick base wall gets an engaged pier on it, unless one is within EP_MERGE_MM (900)."""
+    """NCC 5.2.6: engaged piers under concentrated roof loads. Each column on the wall sheet (same
+    page) that sits on a brick base wall gets a drawn engaged pier, unless one is within EP_MERGE_MM
+    (900). Opening sides are covered by the base-wall note (office practice: not drawn)."""
     if not wall_points or wall_points[0] != idx or not wall_points[1]:
         return []
     from .pipeline import EP_TEXT, non_bearing_footings, on_slab_edge, slab_boxes
@@ -2659,15 +2611,15 @@ def _engaged_piers_at_openings(sheet: MarkupSheet, page: pymupdf.Page, idx: int,
         return []
     if not any(s.tag.strip().upper() == "EP1" for s in sheet.schedule):
         sheet.schedule.append(ScheduleItem(tag="EP1", text=EP_TEXT))
-    return [f"{title}: {added} engaged pier(s) added under the opening jambs / point loads on the walls above "
-            "(NCC 5.2.6)"]
+    return [f"{title}: {added} engaged pier(s) added under the point loads on the walls above (NCC 5.2.6)"]
 
 
 def _piers_to_engaged(sheet: MarkupSheet, page: pymupdf.Page, title: str) -> list[str]:
-    """Bored piers on a perimeter footing next to an engaged pier: every engaged pier (at each
-    bearer end) stands on its own P1, so a separate P1 drawn within about 900 mm of one on the same
-    footing is a duplicate just off the bearer - removed. Corner piers stay, and so does any pier
-    whose removal would leave more than 3000 between supports along the footing."""
+    """Engaged piers merged (two at one spot, or a point-load pier just off a bearer-end pier), then
+    bored piers on a perimeter footing next to an engaged pier: a P1 drawn within about 900 mm of
+    one is a pier put there for the bearer - removed, unless that leaves more than 3000 between the
+    footing's P1s (corners, steps, AJs and max 3000 centres - engaged piers have no P1 of their own,
+    office practice). Corner piers stay."""
     w, h = page.rect.width, page.rect.height
 
     def P_(e):
@@ -2758,7 +2710,7 @@ def _piers_to_engaged(sheet: MarkupSheet, page: pymupdf.Page, title: str) -> lis
             # other bored piers still standing
             others = [on_line(P_(o), a, b) for j, o in enumerate(sheet.elements)
                       if j != k and j not in drop and o.kind == "pier" and _prefix(o.tag) == "P"]
-            stops = sorted([0.0, abs(b - a)] + here + [x for x in others if x is not None])
+            stops = sorted([0.0, abs(b - a)] + [x for x in others if x is not None])
             lo = max([s for s in stops if s <= t], default=0.0)
             hi = min([s for s in stops if s >= t], default=abs(b - a))
             if hi - lo <= gap_max:
@@ -2767,8 +2719,8 @@ def _piers_to_engaged(sheet: MarkupSheet, page: pymupdf.Page, title: str) -> lis
     if not drop:
         return out_dup
     sheet.elements = [e for k, e in enumerate(sheet.elements) if k not in drop]
-    return out_dup + [f"{title}: {len(drop)} bored pier(s) beside engaged piers removed - each engaged pier at a bearer "
-            "end stands on its own P1, so the piers now line up with the bearers"]
+    return out_dup + [f"{title}: {len(drop)} bored pier(s) beside engaged piers removed - the footing's P1s stay "
+            "at corners and max 3000 centres"]
 
 
 def _floor_bearers_vs_footings(sheet: MarkupSheet, page: pymupdf.Page, idx: int, footings, title: str) -> list[str]:
@@ -3691,8 +3643,9 @@ def _build_markup_pdf(
             if SheetKind.WALLS not in meta.presnapped:
                 warnings += _snap_to_drawing(src[widx], ws, SHEET_TITLES[SheetKind.WALLS])
                 meta.presnapped.add(SheetKind.WALLS)
-            pts = [p for e in ws.elements if _is_lintel(e) for p in (e.start, e.end)]
-            pts += [e.start for e in ws.elements if e.kind == "column"]
+            # Office practice: opening sides are covered by the base-wall note, so only the point
+            # loads (columns on the wall) get a drawn engaged pier.
+            pts = [e.start for e in ws.elements if e.kind == "column"]
             meta.wall_points = (widx, pts)
         except Exception as e:
             warnings.append(f"{SHEET_TITLES[SheetKind.WALLS]}: openings not carried to the footing sheet ({e})")

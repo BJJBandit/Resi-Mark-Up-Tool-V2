@@ -387,11 +387,13 @@ def test_bored_pier_beside_an_engaged_pier_is_removed_corners_kept():
     pg = pymupdf.open().new_page(width=1190, height=842)
     els = [_el("member", "SF1", 100, 200, 500, 200), _el("member", "SF1", 500, 200, 500, 400)]
     els += [_el("pier", "EP1", x, 200) for x in (200, 260, 320)]  # bearer ends about 1.8 m apart
-    els += [_el("pier", "P1", x, 200) for x in (100, 210, 430, 500)]  # corner, beside EP, clear of EPs, corner
+    # Engaged piers have no P1 of their own (office practice): a P1 beside one goes only while the
+    # footing's own P1s stay within 3000 (no scale: 85 pt) - 205 goes (150-230), 300 stays (230-380).
+    els += [_el("pier", "P1", x, 200) for x in (100, 150, 205, 230, 300, 380, 450, 500)]
     s = _sheet(els)
     out = P._piers_to_engaged(s, pg, "FOOTINGS")
     left = sorted(round(e.start.x * 1190) for e in s.elements if e.tag == "P1")
-    assert left == [100, 430, 500] and out
+    assert left == [100, 150, 230, 300, 380, 450, 500] and out
 
 
 def test_timber_lintel_beside_a_steel_one_in_the_next_leaf_is_dropped():
@@ -549,3 +551,16 @@ def test_opening_engaged_pier_beside_a_bearer_end_pier_is_merged():
     out = P._piers_to_engaged(s, pg, "FOOTINGS")
     eps = sorted(round(e.start.x * 1190) for e in s.elements if e.tag == "EP1")
     assert eps == [200, 258, 316, 380] and any("merged" in o for o in out)
+
+
+def test_strip_footing_bored_piers_at_3000_not_1800():
+    """markup 67: 'P1 450 DIA BORED PIERS AT MAX 1800 CTRS AND AT CORNERS' - office practice is
+    corners, steps, AJs and max 3000 centres. Stringer / bearer pier spacing is left alone."""
+    from app.pipeline import strip_footing_pier_spacing
+    s = _sheet([_el("callout", "", 100, 100).model_copy(update={"text": "P1 450 DIA BORED PIERS AT MAX 1800 CTRS AND AT CORNERS, STEPS AND AJS"}),
+                _el("callout", "", 100, 100).model_copy(update={"text": "ST1 2/190x45 STRINGER ON OWN P1 PIERS AT MAX 1800 CTRS"})],
+               [("P1", "450 DIA BORED PIER AT CORNERS AND MAX 1800 CENTRES UNDER STRIP FOOTING"),
+                ("BP1", "230x230 BRICK PIER ON 450 DIA BORED PIER AT MAX 1800 CTRS")])
+    assert strip_footing_pier_spacing(s) == 2
+    assert "MAX 3000 CTRS AND AT CORNERS" in s.elements[0].text and "1800" in s.elements[1].text
+    assert "MAX 3000 CENTRES" in s.schedule[0].text and "1800" in s.schedule[1].text
