@@ -109,11 +109,6 @@ DOME_NOTE = "DOME TOP OF PIERS TO PREVENT PONDING. TYPICAL."
 
 
 AS4773_NOTE = "ENGAGED PIERS AND BRICK BASE WALLS TO AS 4773.1 - ENGINEER TO CONFIRM."
-# AS 4773.1:2015 Table 9.2 (Note 1, Clause 6.7.2): at N3 engaged piers need a full-height tie-down bar.
-EP_TIE_DOWN = ("1/N12 FULL-HEIGHT TIE-DOWN BAR IN EACH ENGAGED PIER, TIED TO THE FOOTING AND FIXED TO THE FLOOR "
-               "FRAMING / WALL PLATE AT THE TOP (AS 4773.1 TABLE 9.2 NOTE 1, CL 6.7.2)")
-
-
 def _wind_class(job: "JobInput", result: "JobResult") -> str:
     """The wind class the sheets are drawn for: the design's, else the geotech review's, else the form's."""
     for v in (getattr(result.design, "wind_classification_used", None),
@@ -138,22 +133,13 @@ def office_notes(kind: SheetKind, sheet: MarkupSheet, references: list[str] | No
     if has_ep and not supplied and not any("4773" in n and "CONFIRM" in n.upper() for n in sheet.notes):
         sheet.notes.append(f"-{AS4773_NOTE}")
     if has_ep:
-        # The engaged pier as drawn: 230 along the wall, projecting 350 (Table 9.2) - Claude's own
-        # '350x230 ENGAGED PIER' line doesn't say which way it runs.
+        # The engaged pier as drawn: 350 along the wall x 230 (NCC 5.2.6) - Claude's own EP line may
+        # not say which way it runs.
         for i, item in enumerate(sheet.schedule):
-            if re.match(r"EP\d*$", item.tag.strip().upper()) and "PROJECT" not in item.text.upper():
+            if re.match(r"EP\d*$", item.tag.strip().upper()) and "ALONG THE WALL" not in item.text.upper():
                 sheet.schedule[i] = item.model_copy(update={"text": EP_TEXT})
-    if has_ep and wind == "N3":
-        # Table 9.2 gives N3 spacings only for piers with the Note 1 tie-down.
-        for i, item in enumerate(sheet.schedule):
-            if re.match(r"EP\d*$", item.tag.strip().upper()) and "TIE-DOWN" not in item.text.upper():
-                sheet.schedule[i] = item.model_copy(update={"text": f"{item.text}, WITH 1/N12 FULL-HEIGHT TIE-DOWN BAR"})
-        if not any("TIE-DOWN BAR" in n.upper() for n in sheet.notes):
-            sheet.notes.append(f"-WIND CLASS N3: {EP_TIE_DOWN}.")
-    elif has_ep and re.fullmatch(r"N[4-6]|C\d", wind or ""):
-        if not any("TABLE 9.2" in n.upper() and "ENGINEER" in n.upper() for n in sheet.notes):
-            sheet.notes.append(f"-WIND CLASS {wind}: ENGAGED PIERS AND BASE WALLS OUTSIDE AS 4773.1 TABLE 9.2 - "
-                               "BY THE ENGINEER.")
+        if not any("5.2.6" in n for n in sheet.notes):
+            sheet.notes.append(f"-{EP_NCC_NOTE}")
 
 
 DOUBLE_LEDGER_RULE = (
@@ -705,8 +691,13 @@ def wet_area_on_slab(design: DesignAssessment, sheet: MarkupSheet, title: str) -
     return [f"{title}: wet area on an existing suspended slab - set-down / screed note added (engineer to confirm)"]
 
 
-EP_TEXT = ("230 WIDE x 350 PROJECTING BRICK ENGAGED PIER (350 FROM THE WALL FACE, AS 4773.1 TABLE 9.2) BONDED INTO "
-           "BASE WALL, ON P1")
+EP_TEXT = ("350 WIDE (ALONG THE WALL) x 230 BRICK ENGAGED PIER BONDED INTO BASE WALL, ON P1 (NCC 2022 HOUSING "
+           "PROVISIONS 5.2.6)")
+EP_NCC_NOTE = ("ENGAGED PIERS TO NCC 2022 HOUSING PROVISIONS 5.2.6: MAX 1.2 M HIGH, MAX 3 M CENTRES, 350 WIDE - WIDER "
+               "THAN THE BEARER DEPTH, UNDER EACH SIDE OF WINDOW AND DOOR OPENINGS AND UNDER CONCENTRATED ROOF LOADS "
+               "(GIRDER TRUSSES, ROOF BEAMS), SINGLE STOREY WITH ROOF FRAMING SPAN MAX 12 M, TIED (TIES TO 5.6.5) OR "
+               "BONDED TO THE EXTERNAL MASONRY WALL, HOLLOW-CORE UNITS FILLED WITH GROUT, PIER FOOTINGS TO SECTION 4. "
+               "OVER 1.2 M HIGH: ISOLATED PIERS (MIN 190x190, NCC FIGURE 5.5.6) OR ENGINEERED DESIGN.")
 _NON_BEARING = re.compile(r"SKIRT|VENEER|NON[- ]?LOAD[- ]?BEARING|NOT\s+(?:A\s+)?LOAD[- ]?BEARING", re.I)
 
 
