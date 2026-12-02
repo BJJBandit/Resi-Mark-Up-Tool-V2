@@ -1195,7 +1195,7 @@ def _engaged_piers_along_walls(page, sheet: MarkupSheet, m: "PlanMap") -> int:
         return 0
     eps = [m(e.start) for e in sheet.elements if e.kind == "pier" and _prefix(e.tag) == "EP"]
     gap = EP_MAX_MM * m.mm_pt
-    hl, hs = _scaled(m, 175, 3.5, 2.0, 9.0), _scaled(m, 115, 2.2, 1.4, 6.0)
+    hl = _scaled(m, EP_ALONG_MM / 2, 2.2, 1.4, 6.0)
     added = 0
     for p, q in lines:
         d = q - p
@@ -1213,8 +1213,7 @@ def _engaged_piers_along_walls(page, sheet: MarkupSheet, m: "PlanMap") -> int:
             n = int(-(-(t1 - t0) // gap)) - 1  # extra piers so each space is <= gap
             for k in range(1, n + 1):
                 c = p + u * (t0 + (t1 - t0) * k / (n + 1))
-                rect = (pymupdf.Rect(c.x - hl, c.y - hs, c.x + hl, c.y + hs) if horiz
-                        else pymupdf.Rect(c.x - hs, c.y - hl, c.x + hs, c.y + hl))
+                rect = _ep_rect(m, c, horiz)
                 _rect(page, rect, RED, 0.5, "Engaged Pier", fill=RED)
                 m.boxes.append(rect)
                 added += 1
@@ -1224,12 +1223,33 @@ def _engaged_piers_along_walls(page, sheet: MarkupSheet, m: "PlanMap") -> int:
     return added
 
 
+# Engaged piers (office default, AS 4773.1 Table 9.2): 230 wide along the wall (B) and projecting
+# 350 from it (A, the wall included) - flush with the wall's outside face, projecting inside.
+EP_ALONG_MM, EP_PROJECT_MM, BASE_WALL_MM = 230.0, 350.0, 110.0
+
+
+def _ep_rect(m: "PlanMap", a: pymupdf.Point, horiz: bool) -> pymupdf.Rect:
+    """The engaged pier at wall-line point a: B along the wall, A projecting inward from the
+    wall's outside face."""
+    hb = _scaled(m, EP_ALONG_MM / 2, 2.2, 1.4, 6.0)
+    out_face = _scaled(m, BASE_WALL_MM / 2, 1.0, 0.6, 3.0)  # wall centre to its outside face
+    proj = _scaled(m, EP_PROJECT_MM, 6.0, 3.0, 18.0)
+    inward = 1.0
+    if m.masonry_lines:  # inside = towards the middle of the base walls
+        xs = [p.x + q.x for p, q, _ in m.masonry_lines]
+        ys = [p.y + q.y for p, q, _ in m.masonry_lines]
+        c = (sum(ys) / (2 * len(ys))) if horiz else (sum(xs) / (2 * len(xs)))
+        inward = 1.0 if c >= (a.y if horiz else a.x) else -1.0
+    lo, hi = sorted((-inward * out_face, -inward * out_face + inward * proj))
+    if horiz:
+        return pymupdf.Rect(a.x - hb, a.y + lo, a.x + hb, a.y + hi)
+    return pymupdf.Rect(a.x + lo, a.y - hb, a.x + hi, a.y + hb)
+
+
 def _engaged_pier(page, e: Element, a: pymupdf.Point, m: "PlanMap") -> None:
-    """An engaged pier as the engineers draw it: a small filled red rectangle on the wall line
-    (350 x 230 to scale, the long side along the wall), with its bored pier dashed under it."""
-    _, side = _sizes(f"{e.text} {m.spec(e.tag)}")
-    long_mm, short_mm = 350.0, 230.0
-    hl, hs = _scaled(m, long_mm / 2, 3.5, 2.0, 9.0), _scaled(m, short_mm / 2, 2.2, 1.4, 6.0)
+    """An engaged pier as the engineers draw it: a filled red rectangle on the wall, to scale -
+    230 along the wall, projecting 350 from its outside face into the building - with its bored
+    pier dashed under it."""
     horiz = True
     if m.masonry_lines:
         def dist(pq):
@@ -1240,7 +1260,7 @@ def _engaged_pier(page, e: Element, a: pymupdf.Point, m: "PlanMap") -> None:
             return abs(a - (p + d * t))
         p, q = min(((p, q) for p, q, _ in m.masonry_lines), key=dist)
         horiz = abs(q.x - p.x) >= abs(q.y - p.y)
-    rect = pymupdf.Rect(a.x - hl, a.y - hs, a.x + hl, a.y + hs) if horiz else pymupdf.Rect(a.x - hs, a.y - hl, a.x + hs, a.y + hl)
+    rect = _ep_rect(m, a, horiz)
     r = _scaled(m, PIER_DEFAULT_MM / 2, 6.0, 2.5, 16.0)
     c = page.add_circle_annot(pymupdf.Rect(a.x - r, a.y - r, a.x + r, a.y + r))
     c.set_border(width=1, dashes=[2, 2])
