@@ -675,7 +675,8 @@ def wet_area_on_slab(design: DesignAssessment, sheet: MarkupSheet, title: str) -
     return [f"{title}: wet area on an existing suspended slab - set-down / screed note added (engineer to confirm)"]
 
 
-EP_TEXT = "350x230 BRICK ENGAGED PIER BONDED INTO BASE WALL, ON P1"
+EP_TEXT = ("230 WIDE x 350 PROJECTING BRICK ENGAGED PIER (350 FROM THE WALL FACE, AS 4773.1 TABLE 9.2) BONDED INTO "
+           "BASE WALL, ON P1")
 _NON_BEARING = re.compile(r"SKIRT|VENEER|NON[- ]?LOAD[- ]?BEARING|NOT\s+(?:A\s+)?LOAD[- ]?BEARING", re.I)
 
 
