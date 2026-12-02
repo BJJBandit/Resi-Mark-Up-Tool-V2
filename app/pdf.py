@@ -2396,6 +2396,77 @@ def _bearers_off_base_walls(sheet: MarkupSheet, pts, put, title: str, reach: flo
     return out
 
 
+def _post_symbols(page: pymupdf.Page, scale: int | None) -> list[pymupdf.Point]:
+    """The architect's posts on the plan: small squares about 75-130 mm across (a 90x90 post /
+    89 SHS), centres in displayed page coordinates."""
+    if not scale:
+        return []
+    lo, hi = mm_to_pt(75, scale), mm_to_pt(130, scale)
+    m = page.rotation_matrix
+    out = []
+    for g in page.get_drawings():
+        r = g["rect"] * m
+        if lo <= r.width <= hi and lo <= r.height <= hi and abs(r.width - r.height) <= 0.25 * max(r.width, r.height):
+            c = pymupdf.Point((r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2)
+            if all(abs(c - q) > 0.5 for q in out):
+                out.append(c)
+    return out
+
+
+def _columns_to_posts(sheet: MarkupSheet, page: pymupdf.Page, title: str) -> list[str]:
+    """Columns where the architect draws the posts: each column moves onto the post symbol within
+    about 600 mm of it; a post on a deck bearer / verandah beam line (within its length) with no
+    column near it gets one. Run on the master sheet, before the columns are lined up and copied."""
+    try:
+        scale = drawing_scale(page, Geometry(page))[0]
+    except Exception:
+        scale = None
+    posts = _post_symbols(page, scale)
+    cols = [k for k, e in enumerate(sheet.elements) if e.kind == "column"]
+    if not posts or not cols:
+        return []
+    w, h = page.rect.width, page.rect.height
+    reach = mm_to_pt(600, scale)
+
+    def P_(e):
+        return pymupdf.Point(e.start.x * w, e.start.y * h)
+
+    used, moved = set(), 0
+    for k in sorted(cols, key=lambda k: min(abs(P_(sheet.elements[k]) - q) for q in posts)):
+        c = P_(sheet.elements[k])
+        cand = [(abs(c - q), j) for j, q in enumerate(posts) if j not in used and abs(c - q) <= reach]
+        if not cand:
+            continue
+        d, j = min(cand)
+        used.add(j)
+        if d > 0.3:
+            q = posts[j]
+            sheet.elements[k] = sheet.elements[k].model_copy(
+                update={"start": Point(x=q.x / w, y=q.y / h), "end": Point(x=q.x / w, y=q.y / h)})
+            moved += 1
+    # Posts on a deck bearer / verandah beam line with no column: add one (same tag as the row's).
+    tag = next((sheet.elements[k].tag for k in cols if sheet.elements[k].tag), "C1")
+    beams = [pts_of(e, w, h) for e in sheet.elements if e.kind == "member" and _prefix(e.tag) in ("VB", "DB", "RB")]
+    added = 0
+    for j, q in enumerate(posts):
+        if j in used or any(abs(q - P_(e)) <= reach for e in sheet.elements if e.kind == "column"):
+            continue
+        for a, b in beams:
+            d = b - a
+            L2 = d.x * d.x + d.y * d.y
+            if L2 < 1:
+                continue
+            t = ((q - a).x * d.x + (q - a).y * d.y) / L2
+            if -0.02 <= t <= 1.02 and abs(q - (a + d * t)) <= mm_to_pt(75, scale):  # ON the line
+                sheet.elements.append(Element(kind="column", tag=tag, start=Point(x=q.x / w, y=q.y / h),
+                                              end=Point(x=q.x / w, y=q.y / h), text=""))
+                added += 1
+                break
+    if not (moved or added):
+        return []
+    return [f"{title}: columns set on the architect's posts ({moved} moved{f', {added} added at posts on the beam / bearer lines' if added else ''}) - check"]
+
+
 def _columns_and_pads(sheet: MarkupSheet, page: pymupdf.Page, title: str, reach: float = 9.0,
                       move_columns: bool = True) -> list[str]:
     """Columns as the engineers set them out: a row of columns (deck / verandah posts) on ONE line,
@@ -3528,6 +3599,7 @@ def _build_markup_pdf(
         try:
             warnings += _snap_to_drawing(src[midx], ms, SHEET_TITLES[mk])
             _align_engaged_piers(ms, src[midx].rect)
+            warnings += _columns_to_posts(ms, src[midx], SHEET_TITLES[mk])
             warnings += _columns_and_pads(ms, src[midx], SHEET_TITLES[mk])
             meta.presnapped.add(mk)
             meta.columns = (midx, [e for e in ms.elements if e.kind == "column"], SHEET_TITLES[mk])

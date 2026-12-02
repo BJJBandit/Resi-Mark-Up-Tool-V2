@@ -480,3 +480,38 @@ def test_beams_follow_copied_columns_on_the_other_sheets():
     vb = [(round(e.start.x * 1190, 1), round(e.end.x * 1190, 1), round(e.end.y * 842, 1))
           for e in s.elements if e.tag == "VB1"]
     assert vb == [(292.5, 292.5, 517.3), (408.1, 408.1, 517.3)]
+
+
+def test_scale_inferred_from_the_internal_stud_walls_by_length():
+    """McRobies WD: external clad walls (4.0 pt) outnumber the internal 90 studs (2.8 pt) - by count
+    the plan read 1:50; by length, thinnest main wall, it is 1:100."""
+    import pymupdf
+    from app.snap import Geometry, drawing_scale
+    pg = pymupdf.open().new_page(width=1190, height=842)
+    for k in range(40):  # many short external wall pieces, 4.0 pt thick
+        y = 100 + 10 * k
+        pg.draw_line((100, y), (130, y))
+        pg.draw_line((100, y + 4.0), (130, y + 4.0))
+    for k in range(8):  # fewer, long internal stud walls, 2.8 pt thick
+        y = 100 + 50 * k
+        pg.draw_line((300, y), (700, y))
+        pg.draw_line((300, y + 2.8), (700, y + 2.8))
+    assert drawing_scale(pg, Geometry(pg)) == (100, "inferred from wall thickness")
+
+
+def test_columns_move_onto_the_architects_posts():
+    import pymupdf
+    from app import pdf as P
+    from app.snap import mm_to_pt
+    pg = pymupdf.open().new_page(width=1190, height=842)
+    s9 = mm_to_pt(90, 100)
+    for y in (300, 400, 500):  # the architect's 90x90 posts on the deck edge (x 200)
+        pg.draw_rect(pymupdf.Rect(200 - s9 / 2, y - s9 / 2, 200 + s9 / 2, y + s9 / 2))
+    pg.draw_rect(pymupdf.Rect(230 - s9 / 2, 360 - s9 / 2, 230 + s9 / 2, 360 + s9 / 2))  # stair newel, off the line
+    for k in range(260):
+        pg.draw_line((600, 100 + 2 * k), (620, 100 + 2 * k))
+    pg.insert_text((50, 50), "FLOOR PLAN SCALE 1:100", fontsize=8)
+    s = _sheet([_el("member", "DB1", 200, 280, 200, 520), _el("column", "C1", 200, 388)])
+    out = P._columns_to_posts(s, pg, "FOOTINGS")
+    ys = sorted(round(e.start.y * 842) for e in s.elements if e.kind == "column")
+    assert ys == [300, 400, 500] and out  # moved onto 400, added at 300 / 500; not at the newel

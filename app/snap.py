@@ -369,12 +369,21 @@ def drawing_scale(page: pymupdf.Page, geo: Geometry | None = None) -> tuple[int 
     if found:
         return max(set(found), key=found.count), "printed in the drawing set"
     if geo is not None:
-        ts = [round(w[3], 1) for w in geo.walls[0] + geo.walls[1] if 1.5 <= w[3] <= 8]
-        if ts:
-            t = max(set(ts), key=ts.count)
+        # The internal stud walls (about 90 mm) are the thinnest walls with a real share of the plan;
+        # external walls (cladding / veneer) and existing brick walls are thicker. Measured by wall
+        # LENGTH - counting pieces let the external walls win and read a 1:100 plan as 1:50 (McRobies).
+        by_t: dict[float, float] = {}
+        for w in geo.walls[0] + geo.walls[1]:
+            if 1.5 <= w[3] <= 8:
+                t = round(w[3] * 5) / 5  # 0.2 pt bins
+                by_t[t] = by_t.get(t, 0.0) + (w[2] - w[1])
+        total = sum(by_t.values())
+        if total > 0:
+            main = [t for t, L in by_t.items() if L >= 0.12 * total]
+            t = min(main) if main else max(by_t, key=by_t.get)
             est = 90 / (t * 25.4 / 72)  # 90 mm stud wall drawn t pt thick
             best = min((50, 100, 200), key=lambda s: abs(math.log(est / s)))
-            if abs(math.log(est / best)) < 0.25:
+            if abs(math.log(est / best)) < 0.3:
                 return best, "inferred from wall thickness"
     return None, "scale not found"
 
