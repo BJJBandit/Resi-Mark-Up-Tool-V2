@@ -1171,3 +1171,24 @@ def test_as4773_note_when_not_supplied():
     s2.notes = []
     office_notes(K.FOUNDATION, s2, ["AS 4773.1-2015 Masonry in small buildings (pages 20-31)"])
     assert not any("4773" in n for n in s2.notes)  # supplied: Claude cites it instead
+
+
+def test_n3_engaged_piers_get_the_table_9_2_tie_down():
+    from app.pipeline import office_notes
+
+    def sheet():
+        return MarkupSheet.model_construct(
+            source_page_number=1, plan_region=Box(x1=0, y1=0, x2=1, y2=1),
+            elements=[Element(kind="pier", tag="EP1", start=Point(x=0.5, y=0.5), end=Point(x=0.5, y=0.5), text="")],
+            schedule=[ScheduleItem(tag="EP1", text="230 WIDE x 350 PROJECTING BRICK ENGAGED PIER, ON P1")],
+            legend=[], notes=[], classification="", schedule_title="", legend_title="")
+    refs = ["4773.1 2015 Masonry in small buildings"]
+    n2, n3, n4 = sheet(), sheet(), sheet()
+    office_notes(K.FOUNDATION, n2, refs, "N2")
+    office_notes(K.FOUNDATION, n3, refs, "N3")
+    office_notes(K.FOUNDATION, n3, refs, "N3")  # once
+    office_notes(K.FOUNDATION, n4, refs, "N4")
+    assert "TIE-DOWN" not in n2.schedule[0].text and not any("TIE-DOWN" in n for n in n2.notes)
+    assert n3.schedule[0].text.endswith("WITH 1/N12 FULL-HEIGHT TIE-DOWN BAR")
+    assert sum("TIE-DOWN BAR" in n for n in n3.notes) == 1 and any("TABLE 9.2 NOTE 1" in n for n in n3.notes)
+    assert any("BY THE ENGINEER" in n for n in n4.notes)
