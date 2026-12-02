@@ -2396,7 +2396,8 @@ def _bearers_off_base_walls(sheet: MarkupSheet, pts, put, title: str, reach: flo
     return out
 
 
-def _columns_and_pads(sheet: MarkupSheet, page: pymupdf.Page, title: str, reach: float = 9.0) -> list[str]:
+def _columns_and_pads(sheet: MarkupSheet, page: pymupdf.Page, title: str, reach: float = 9.0,
+                      move_columns: bool = True) -> list[str]:
     """Columns as the engineers set them out: a row of columns (deck / verandah posts) on ONE line,
     the deck bearer / verandah beam it carries or is bolted to on that same line, and a pad pier
     under every column (footing sheets). Columns within `reach` pt of a common line are put on it
@@ -2442,8 +2443,8 @@ def _columns_and_pads(sheet: MarkupSheet, page: pymupdf.Page, title: str, reach:
                 b_lo, b_hi = sorted((along(a), along(bb)))
                 if abs(c - sum(cs) / len(cs)) <= reach and min(b_hi, hi) - max(b_lo, lo) > 0:
                     line = c if line is None else line
-            if line is None:
-                line = sorted(cs)[len(cs) // 2]
+            if line is None or not move_columns:
+                line = sorted(cs)[len(cs) // 2]  # (columns copied from the master sheet stay put)
             for k in g:
                 p = P_(sheet.elements[k])
                 q = pymupdf.Point(line, p.y) if vertical else pymupdf.Point(p.x, line)
@@ -2465,7 +2466,8 @@ def _columns_and_pads(sheet: MarkupSheet, page: pymupdf.Page, title: str, reach:
                     sheet.elements[b] = e.model_copy(update={"start": Point(x=na.x / w, y=na.y / h),
                                                              "end": Point(x=nb.x / w, y=nb.y / h)})
                     moved_beams += 1
-    # A beam ending at a column (a verandah outrigger, a bearer onto a post) ends exactly at it.
+    # A beam ending at a column (a verandah outrigger, a bearer onto a post) runs through the column
+    # and ends exactly at it - moved sideways onto it if it is a little off.
     colpts = [P_(sheet.elements[k]) for k in cols]
     for b in beams:
         e = sheet.elements[b]
@@ -2475,6 +2477,18 @@ def _columns_and_pads(sheet: MarkupSheet, page: pymupdf.Page, title: str, reach:
         if L < 1:
             continue
         u = u / L
+        n = pymupdf.Point(-u.y, u.x)
+        shift = None
+        for i in (0, 1):
+            for c in colpts:
+                t = (c - a).x * u.x + (c - a).y * u.y
+                off = (c - a).x * n.x + (c - a).y * n.y
+                if abs(off) <= reach and abs(t - (0 if i == 0 else L)) <= reach:
+                    shift = n * off if shift is None else shift
+                    break
+        if shift is not None and abs(shift) > 0.2:
+            a, bb = a + shift, bb + shift
+            moved_beams += 1
         ends = [a, bb]
         for i in (0, 1):
             for c in colpts:
@@ -2484,6 +2498,10 @@ def _columns_and_pads(sheet: MarkupSheet, page: pymupdf.Page, title: str, reach:
                     ends[i] = a + u * t
                     moved_beams += 1
                     break
+        if shift is not None and abs(shift) > 0.2 and ends == [a, bb]:
+            sheet.elements[b] = e.model_copy(update={"start": Point(x=a.x / w, y=a.y / h),
+                                                     "end": Point(x=bb.x / w, y=bb.y / h)})
+            continue
         if ends[0] != a or ends[1] != bb:
             sheet.elements[b] = e.model_copy(update={"start": Point(x=ends[0].x / w, y=ends[0].y / h),
                                                      "end": Point(x=ends[1].x / w, y=ends[1].y / h)})
@@ -3159,13 +3177,17 @@ def _markup_sheet(out, src, meta: SheetMeta, kind: SheetKind, sheet: MarkupSheet
             warnings.append(f"{dwg_no}: bearers not checked against the footing sheet ({e})")
         try:
             warnings += _piers_to_engaged(sheet, src[idx], SHEET_TITLES[kind])
-            warnings += _columns_and_pads(sheet, src[idx], SHEET_TITLES[kind])
         except Exception as e:
             warnings.append(f"{dwg_no}: bored piers not matched to the engaged piers ({e})")
-        try:
+        try:  # the master sheet's columns first, then this sheet's beams / pads to them
             warnings += _sync_columns(sheet, idx, meta.columns, SHEET_TITLES[kind])
         except Exception as e:
             warnings.append(f"{dwg_no}: columns not matched to the other sheets ({e})")
+        try:
+            synced = bool(meta.columns) and meta.columns[0] == idx and meta.columns[2] != SHEET_TITLES[kind]
+            warnings += _columns_and_pads(sheet, src[idx], SHEET_TITLES[kind], move_columns=not synced)
+        except Exception as e:
+            warnings.append(f"{dwg_no}: columns / beams not lined up ({e})")
     try:
         scale_ = drawing_scale(src[idx])[0]
         warnings += _spacing_check(sheet, src[idx], scale_, SHEET_TITLES[kind])

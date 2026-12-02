@@ -137,6 +137,12 @@ def office_notes(kind: SheetKind, sheet: MarkupSheet, references: list[str] | No
     supplied = any(re.search(r"4773", r or "") for r in (references or []))
     if has_ep and not supplied and not any("4773" in n and "CONFIRM" in n.upper() for n in sheet.notes):
         sheet.notes.append(f"-{AS4773_NOTE}")
+    if has_ep:
+        # The engaged pier as drawn: 230 along the wall, projecting 350 (Table 9.2) - Claude's own
+        # '350x230 ENGAGED PIER' line doesn't say which way it runs.
+        for i, item in enumerate(sheet.schedule):
+            if re.match(r"EP\d*$", item.tag.strip().upper()) and "PROJECT" not in item.text.upper():
+                sheet.schedule[i] = item.model_copy(update={"text": EP_TEXT})
     if has_ep and wind == "N3":
         # Table 9.2 gives N3 spacings only for piers with the Note 1 tie-down.
         for i, item in enumerate(sheet.schedule):

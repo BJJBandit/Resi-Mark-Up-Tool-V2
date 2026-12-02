@@ -463,3 +463,20 @@ def test_outrigger_beam_ends_at_its_column():
     P._columns_and_pads(s, pg, "ROOF")
     vb = s.elements[0]
     assert round(vb.end.y * 842, 1) == 512.8
+
+
+def test_beams_follow_copied_columns_on_the_other_sheets():
+    """markup 65: on the roof sheet VB1 sat 1.8 pt off the columns copied from the footing sheet and
+    the outriggers 1.5 pt off theirs - the beams move onto the columns; the columns stay put."""
+    import pymupdf
+    from app import pdf as P
+    pg = pymupdf.open().new_page(width=1190, height=842)
+    s = _sheet([_el("member", "VB1", 294.3, 257.1, 294.3, 517.7), _el("member", "VB1", 409.6, 470.8, 409.6, 517.7),
+                _el("column", "C1", 292.5, 382.8), _el("column", "C1", 292.5, 517.3),
+                _el("column", "C1", 408.1, 517.3)])
+    P._columns_and_pads(s, pg, "ROOF", move_columns=False)
+    cols = sorted((round(e.start.x * 1190, 1), round(e.start.y * 842, 1)) for e in s.elements if e.kind == "column")
+    assert cols == [(292.5, 382.8), (292.5, 517.3), (408.1, 517.3)]
+    vb = [(round(e.start.x * 1190, 1), round(e.end.x * 1190, 1), round(e.end.y * 842, 1))
+          for e in s.elements if e.tag == "VB1"]
+    assert vb == [(292.5, 292.5, 517.3), (408.1, 408.1, 517.3)]

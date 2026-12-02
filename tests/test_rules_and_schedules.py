@@ -1192,3 +1192,14 @@ def test_n3_engaged_piers_get_the_table_9_2_tie_down():
     assert n3.schedule[0].text.endswith("WITH 1/N12 FULL-HEIGHT TIE-DOWN BAR")
     assert sum("TIE-DOWN BAR" in n for n in n3.notes) == 1 and any("TABLE 9.2 NOTE 1" in n for n in n3.notes)
     assert any("BY THE ENGINEER" in n for n in n4.notes)
+
+
+def test_engaged_pier_schedule_says_it_projects_350():
+    from app.pipeline import EP_TEXT, office_notes
+    s = MarkupSheet.model_construct(
+        source_page_number=1, plan_region=Box(x1=0, y1=0, x2=1, y2=1),
+        elements=[Element(kind="pier", tag="EP1", start=Point(x=0.5, y=0.5), end=Point(x=0.5, y=0.5), text="")],
+        schedule=[ScheduleItem(tag="EP1", text="350x230 BRICK ENGAGED PIER BONDED INTO BASE WALL, ON P1")],
+        legend=[], notes=[], classification="", schedule_title="", legend_title="")
+    office_notes(K.FOUNDATION, s, ["4773.1 2015"], "N2")
+    assert s.schedule[0].text == EP_TEXT and "350 PROJECTING" in EP_TEXT
