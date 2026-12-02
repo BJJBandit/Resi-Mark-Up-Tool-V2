@@ -515,3 +515,22 @@ def test_columns_move_onto_the_architects_posts():
     out = P._columns_to_posts(s, pg, "FOOTINGS")
     ys = sorted(round(e.start.y * 842) for e in s.elements if e.kind == "column")
     assert ys == [300, 400, 500] and out  # moved onto 400, added at 300 / 500; not at the newel
+
+
+def test_engaged_piers_under_opening_jambs_and_point_loads():
+    """NCC 5.2.6: an engaged pier under each side of an opening (the lintel's ends on the wall sheet)
+    and under a double stud carrying a concentrated load - not where one already is, not off the wall."""
+    import pymupdf
+    from app import pdf as P
+    from app.schemas import Point
+    pg = pymupdf.open().new_page(width=1190, height=842)
+    s = _sheet([_el("member", "SF1", 100, 200, 600, 200), _el("pier", "EP1", 400, 200)])
+    W, H = 1190, 842
+    pts = [Point(x=250 / W, y=201 / H), Point(x=330 / W, y=201 / H),  # lintel ends over an opening
+           Point(x=402 / W, y=200 / H),  # a lintel end at the existing EP: no second one
+           Point(x=520 / W, y=199 / H),  # a double stud under a girder truss
+           Point(x=300 / W, y=400 / H)]  # an internal wall far from the base wall: nothing
+    out = P._engaged_piers_at_openings(s, pg, 0, (0, pts), "FOOTINGS")
+    xs = sorted(round(e.start.x * W) for e in s.elements if e.tag == "EP1")
+    assert xs == [250, 330, 400, 520] and out
+    assert any(i.tag == "EP1" for i in s.schedule)

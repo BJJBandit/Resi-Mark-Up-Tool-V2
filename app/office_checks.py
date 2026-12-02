@@ -194,9 +194,10 @@ _DOUBLE = re.compile(r"DOUBLE\s+(?:BRICK|SKIN|LEAF)|230\s*(?:MM\s*)?(?:THICK\s+)
 
 
 def base_wall_height(sheet: MarkupSheet, title: str) -> list[str]:
-    """Office practice for brick base walls (office_rules.md): 110 brickwork with engaged piers up to
-    1500 high, double brick 1500 to 2400, over 2400 by the engineer. Heights stated on the sheet for a
-    base wall (callouts, notes, schedule: 'BRICK BASE WALL UP TO ABOUT 2.55 M HIGH') are checked."""
+    """Engaged piers carrying subfloor framing are limited to 1.2 m high (NCC 2022 Housing Provisions
+    5.2.6); above that, isolated piers (min 190x190, Figure 5.5.6) or an engineered design. The office's
+    engineered practice (110 brickwork to 1500, double brick to 2400) is named as the alternative.
+    Heights stated on the sheet for a base wall (callouts, notes, schedule) are checked."""
     texts = [s.text for s in sheet.schedule] + [e.text or "" for e in sheet.elements if e.kind == "callout"] \
         + list(sheet.notes)
     worst = 0.0
@@ -208,13 +209,33 @@ def base_wall_height(sheet: MarkupSheet, title: str) -> list[str]:
                 mm = float(v) * (1000 if u.upper() == "M" else 1)
                 if 300 <= mm <= 6000:
                     worst = max(worst, mm)
-    if worst <= 1500:
+    if worst <= 1200:
         return []
+    msg = (f"{title}: brick base wall up to about {worst / 1000:.2f} m high - engaged piers are limited to 1.2 m "
+           "(NCC 5.2.6): use isolated piers (min 190x190, NCC Figure 5.5.6) or an engineered design")
     if worst > 2400:
-        return [f"{title}: brick base wall up to about {worst / 1000:.2f} m high - over 2400 is by the engineer "
-                "(office practice: 110 to 1500, double brick 1500 to 2400); check the wall, its engaged piers and "
-                "AS 4773.1"]
-    if any(_DOUBLE.search(t or "") for t in texts):
+        return [msg + " (over 2400 is by the engineer in any case)"]
+    if worst > 1500 and not any(_DOUBLE.search(t or "") for t in texts):
+        return [msg + " (office engineered practice over 1500: double brick (230) - the sheet doesn't say so)"]
+    return [msg + " (office engineered practice: 110 brickwork with engaged piers to 1500 - engineer to confirm)"]
+
+
+_SECTION_DEPTH = re.compile(r"(?:\d+\s*/\s*)?(\d{2,3})\s*[xX]\s*\d{2,3}")
+
+
+def engaged_pier_width(sheet: MarkupSheet, title: str, pier_width_mm: float = 350.0) -> list[str]:
+    """NCC 5.2.6: an engaged pier must be wider than the depth of the timber / steel section it
+    supports. The deepest bearer (B / DB) scheduled on a sheet with engaged piers is checked against
+    the pier width along the wall."""
+    if not any(e.kind == "pier" and re.match(r"EP\d*$", e.tag.strip().upper()) for e in sheet.elements):
         return []
-    return [f"{title}: brick base wall up to about {worst / 1000:.2f} m high - over 1500 it is double brick (230) "
-            "with engaged piers (office practice); the sheet doesn't say so"]
+    deepest = 0.0
+    for s in sheet.schedule:
+        if re.match(r"(B|DB)\d+$", s.tag.strip().upper()):
+            m = _SECTION_DEPTH.search(s.text)
+            if m:
+                deepest = max(deepest, float(m.group(1)))
+    if deepest and deepest >= pier_width_mm:
+        return [f"{title}: bearers {deepest:.0f} deep on engaged piers {pier_width_mm:.0f} wide - the pier must be "
+                "wider than the section it supports (NCC 5.2.6)"]
+    return []

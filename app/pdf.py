@@ -1223,9 +1223,10 @@ def _engaged_piers_along_walls(page, sheet: MarkupSheet, m: "PlanMap") -> int:
     return added
 
 
-# Engaged piers (office default, AS 4773.1 Table 9.2): 230 wide along the wall (B) and projecting
-# 350 from it (A, the wall included) - flush with the wall's outside face, projecting inside.
-EP_ALONG_MM, EP_PROJECT_MM, BASE_WALL_MM = 230.0, 350.0, 110.0
+# Engaged piers supporting subfloor framing (NCC 2022 Housing Provisions 5.2.6): 350 wide along the
+# wall - wider than the bearer they carry (2/240x45) - by 230 deep (the wall included), flush with the
+# wall's outside face, projecting inside.
+EP_ALONG_MM, EP_PROJECT_MM, BASE_WALL_MM = 350.0, 230.0, 110.0
 
 
 def _ep_rect(m: "PlanMap", a: pymupdf.Point, horiz: bool) -> pymupdf.Rect:
@@ -1248,8 +1249,8 @@ def _ep_rect(m: "PlanMap", a: pymupdf.Point, horiz: bool) -> pymupdf.Rect:
 
 def _engaged_pier(page, e: Element, a: pymupdf.Point, m: "PlanMap") -> None:
     """An engaged pier as the engineers draw it: a filled red rectangle on the wall, to scale -
-    230 along the wall, projecting 350 from its outside face into the building - with its bored
-    pier dashed under it."""
+    350 along the wall, 230 deep from its outside face into the building - with its bored pier
+    dashed under it."""
     horiz = True
     if m.masonry_lines:
         def dist(pq):
@@ -1551,6 +1552,9 @@ class SheetMeta:
     # The separate footing sheet's strip footings / edge beams (snapped), for the separate floor
     # sheet's bearer check: (page index, [elements]) or None.
     footings: object = None
+    # The wall sheet's opening jambs (lintel ends) and wall point loads (double studs / columns),
+    # for engaged piers under them on the footing sheet (NCC 5.2.6): (page index, [Point]) or None.
+    wall_points: object = None
     # Beam spans used in the calculations: tag -> span in mm ('DECK BEAM VB1 ... SPAN 2.8 m').
     calc_spans: dict = dataclasses.field(default_factory=dict)
     # One plan crop for every plan sheet drawn on the same page: page index -> (x1, y1, x2, y2), the
@@ -2609,6 +2613,54 @@ def pts_of(e: Element, w: float, h: float) -> tuple[pymupdf.Point, pymupdf.Point
     return pymupdf.Point(e.start.x * w, e.start.y * h), pymupdf.Point(e.end.x * w, e.end.y * h)
 
 
+def _engaged_piers_at_openings(sheet: MarkupSheet, page: pymupdf.Page, idx: int, wall_points, title: str) -> list[str]:
+    """NCC 5.2.6: engaged piers under each side of every window / door opening and under concentrated
+    roof loads. Each lintel end (a jamb) and double stud / column on the wall sheet (same page) that
+    sits on a brick base wall gets an engaged pier on it, unless one is within ~400 mm."""
+    if not wall_points or wall_points[0] != idx or not wall_points[1]:
+        return []
+    from .pipeline import EP_TEXT, non_bearing_footings, on_slab_edge, slab_boxes
+    w, h = page.rect.width, page.rect.height
+    try:
+        scale = drawing_scale(page, Geometry(page))[0]
+    except Exception:
+        scale = None
+    reach = mm_to_pt(300, scale) if scale else 8.0
+    twin = mm_to_pt(400, scale) if scale else 10.0
+    skip, boxes = non_bearing_footings(sheet), slab_boxes(sheet)
+    walls = [pts_of(e, w, h) for e in sheet.elements if e.kind == "member" and _prefix(e.tag) == "SF"
+             and e.tag.strip().upper() not in skip and not on_slab_edge(e.start, e.end, boxes)]
+    if not walls:
+        return []
+    eps = [pymupdf.Point(e.start.x * w, e.start.y * h) for e in sheet.elements
+           if e.kind == "pier" and _prefix(e.tag) == "EP"]
+    added = 0
+    for pt in wall_points[1]:
+        p = pymupdf.Point(pt.x * w, pt.y * h)
+        best = None
+        for a, b in walls:
+            d = b - a
+            L2 = d.x * d.x + d.y * d.y
+            if L2 < 1:
+                continue
+            t = max(0.0, min(1.0, ((p - a).x * d.x + (p - a).y * d.y) / L2))
+            f = a + d * t
+            if abs(p - f) <= reach and (best is None or abs(p - f) < abs(p - best)):
+                best = f
+        if best is None or any(abs(best - q) <= twin for q in eps):
+            continue
+        eps.append(best)
+        sheet.elements.append(Element(kind="pier", tag="EP1", start=Point(x=best.x / w, y=best.y / h),
+                                      end=Point(x=best.x / w, y=best.y / h), text=""))
+        added += 1
+    if not added:
+        return []
+    if not any(s.tag.strip().upper() == "EP1" for s in sheet.schedule):
+        sheet.schedule.append(ScheduleItem(tag="EP1", text=EP_TEXT))
+    return [f"{title}: {added} engaged pier(s) added under the opening jambs / point loads on the walls above "
+            "(NCC 5.2.6)"]
+
+
 def _piers_to_engaged(sheet: MarkupSheet, page: pymupdf.Page, title: str) -> list[str]:
     """Bored piers on a perimeter footing next to an engaged pier: every engaged pier (at each
     bearer end) stands on its own P1, so a separate P1 drawn within about 900 mm of one on the same
@@ -3246,6 +3298,11 @@ def _markup_sheet(out, src, meta: SheetMeta, kind: SheetKind, sheet: MarkupSheet
             warnings += _floor_bearers_vs_footings(sheet, src[idx], idx, meta.footings, SHEET_TITLES[kind])
         except Exception as e:
             warnings.append(f"{dwg_no}: bearers not checked against the footing sheet ({e})")
+        if kind in (SheetKind.FOUNDATION, SheetKind.FOOTINGS):
+            try:
+                warnings += _engaged_piers_at_openings(sheet, src[idx], idx, meta.wall_points, SHEET_TITLES[kind])
+            except Exception as e:
+                warnings.append(f"{dwg_no}: engaged piers under the openings not added ({e})")
         try:
             warnings += _piers_to_engaged(sheet, src[idx], SHEET_TITLES[kind])
         except Exception as e:
@@ -3269,6 +3326,7 @@ def _markup_sheet(out, src, meta: SheetMeta, kind: SheetKind, sheet: MarkupSheet
         warnings += office_checks.external_slabs(sheet, SHEET_TITLES[kind])
         warnings += office_checks.stringers(sheet, SHEET_TITLES[kind])
         warnings += office_checks.base_wall_height(sheet, SHEET_TITLES[kind])
+        warnings += office_checks.engaged_pier_width(sheet, SHEET_TITLES[kind])
     except Exception:
         pass
     if kind == SheetKind.WALLS:
@@ -3606,6 +3664,21 @@ def _build_markup_pdf(
         except Exception as e:
             warnings.append(f"{SHEET_TITLES[mk]}: columns not matched across the sheets ({e})")
         break
+    # Openings and point loads on the walls above (NCC 5.2.6: engaged piers under each side of every
+    # opening and under concentrated roof loads): the wall sheet snapped first, its lintel ends and
+    # double studs / columns kept for the footing sheet on the same page.
+    ws = sheets.get(SheetKind.WALLS)
+    if ws is not None and (SheetKind.FOUNDATION in sheets or SheetKind.FOOTINGS in sheets):
+        widx = min(max(ws.source_page_number, 1), src.page_count) - 1
+        try:
+            if SheetKind.WALLS not in meta.presnapped:
+                warnings += _snap_to_drawing(src[widx], ws, SHEET_TITLES[SheetKind.WALLS])
+                meta.presnapped.add(SheetKind.WALLS)
+            pts = [p for e in ws.elements if _is_lintel(e) for p in (e.start, e.end)]
+            pts += [e.start for e in ws.elements if e.kind == "column"]
+            meta.wall_points = (widx, pts)
+        except Exception as e:
+            warnings.append(f"{SHEET_TITLES[SheetKind.WALLS]}: openings not carried to the footing sheet ({e})")
     # Separate footing and floor sheets: the floor sheet's bearers are checked against the footing
     # sheet's strip footings (snapped first), so none is drawn along a base wall.
     fs = sheets.get(SheetKind.FOOTINGS)

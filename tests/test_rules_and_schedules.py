@@ -1138,25 +1138,6 @@ def test_no_engaged_piers_on_a_garage_slab_edge():
     assert any(e.kind == "callout" and "WALL PLATE" in e.text for e in s.elements)
 
 
-def test_base_wall_height_against_office_practice():
-    from app import office_checks
-
-    def sheet(*texts):
-        return MarkupSheet.model_construct(
-            source_page_number=1, plan_region=Box(x1=0, y1=0, x2=1, y2=1),
-            elements=[Element(kind="callout", tag="", start=Point(x=0.1, y=0.1), end=Point(x=0.1, y=0.1), text=t)
-                      for t in texts], schedule=[], legend=[], notes=[], classification="", schedule_title="",
-            legend_title="")
-    t = "FOOTING & FLOOR PLAN"
-    assert office_checks.base_wall_height(sheet("BRICK BASE WALL UP TO ABOUT 1.2 M HIGH. TYPICAL."), t) == []
-    two = office_checks.base_wall_height(sheet("BRICK BASE WALL UP TO ABOUT 2.0 M HIGH AT THE NE CORNER."), t)
-    assert two and "double brick" in two[0]
-    assert office_checks.base_wall_height(sheet("BRICK BASE WALL UP TO ABOUT 2.0 M HIGH.",
-                                                "DOUBLE BRICK BASE WALL WHERE OVER 1500 HIGH. TYPICAL."), t) == []
-    over = office_checks.base_wall_height(sheet("BRICK BASE WALL UP TO ABOUT 2.55 M HIGH AT NE CORNER."), t)
-    assert over and "by the engineer" in over[0]
-
-
 def test_as4773_note_when_not_supplied():
     from app.pipeline import AS4773_NOTE, office_notes
     s = MarkupSheet.model_construct(source_page_number=1, plan_region=Box(x1=0, y1=0, x2=1, y2=1),
@@ -1171,38 +1152,6 @@ def test_as4773_note_when_not_supplied():
     s2.notes = []
     office_notes(K.FOUNDATION, s2, ["AS 4773.1-2015 Masonry in small buildings (pages 20-31)"])
     assert not any("4773" in n for n in s2.notes)  # supplied: Claude cites it instead
-
-
-def test_n3_engaged_piers_get_the_table_9_2_tie_down():
-    from app.pipeline import office_notes
-
-    def sheet():
-        return MarkupSheet.model_construct(
-            source_page_number=1, plan_region=Box(x1=0, y1=0, x2=1, y2=1),
-            elements=[Element(kind="pier", tag="EP1", start=Point(x=0.5, y=0.5), end=Point(x=0.5, y=0.5), text="")],
-            schedule=[ScheduleItem(tag="EP1", text="230 WIDE x 350 PROJECTING BRICK ENGAGED PIER, ON P1")],
-            legend=[], notes=[], classification="", schedule_title="", legend_title="")
-    refs = ["4773.1 2015 Masonry in small buildings"]
-    n2, n3, n4 = sheet(), sheet(), sheet()
-    office_notes(K.FOUNDATION, n2, refs, "N2")
-    office_notes(K.FOUNDATION, n3, refs, "N3")
-    office_notes(K.FOUNDATION, n3, refs, "N3")  # once
-    office_notes(K.FOUNDATION, n4, refs, "N4")
-    assert "TIE-DOWN" not in n2.schedule[0].text and not any("TIE-DOWN" in n for n in n2.notes)
-    assert n3.schedule[0].text.endswith("WITH 1/N12 FULL-HEIGHT TIE-DOWN BAR")
-    assert sum("TIE-DOWN BAR" in n for n in n3.notes) == 1 and any("TABLE 9.2 NOTE 1" in n for n in n3.notes)
-    assert any("BY THE ENGINEER" in n for n in n4.notes)
-
-
-def test_engaged_pier_schedule_says_it_projects_350():
-    from app.pipeline import EP_TEXT, office_notes
-    s = MarkupSheet.model_construct(
-        source_page_number=1, plan_region=Box(x1=0, y1=0, x2=1, y2=1),
-        elements=[Element(kind="pier", tag="EP1", start=Point(x=0.5, y=0.5), end=Point(x=0.5, y=0.5), text="")],
-        schedule=[ScheduleItem(tag="EP1", text="350x230 BRICK ENGAGED PIER BONDED INTO BASE WALL, ON P1")],
-        legend=[], notes=[], classification="", schedule_title="", legend_title="")
-    office_notes(K.FOUNDATION, s, ["4773.1 2015"], "N2")
-    assert s.schedule[0].text == EP_TEXT and "350 PROJECTING" in EP_TEXT
 
 
 def test_scale_from_the_title_block_then_drawing_labels_not_falls():
@@ -1224,3 +1173,43 @@ def test_scale_from_the_title_block_then_drawing_labels_not_falls():
     b.insert_text((900, 800), "1 : 100", fontsize=8)
     b.insert_text((400, 600), "GROUND FLOOR PLAN 1:50", fontsize=10)  # the title block comes first
     assert drawing_scale(b) == (100, "title block")
+
+
+def test_engaged_piers_to_ncc_5_2_6():
+    """NCC 2022 Housing Provisions 5.2.6: pier 350 along the wall (wider than the 240 bearer), max 1.2 m
+    high, the 5.2.6 note on the sheet; no Table 9.2 tie-down."""
+    from app import office_checks
+    from app.pipeline import EP_TEXT, office_notes
+    s = MarkupSheet.model_construct(
+        source_page_number=1, plan_region=Box(x1=0, y1=0, x2=1, y2=1),
+        elements=[Element(kind="pier", tag="EP1", start=Point(x=0.5, y=0.5), end=Point(x=0.5, y=0.5), text="")],
+        schedule=[ScheduleItem(tag="EP1", text="230 WIDE x 350 PROJECTING BRICK ENGAGED PIER, ON P1"),
+                  ScheduleItem(tag="B1", text="2/240x45 F7 TP CONTINUOUS BEARER AT 1800 CTRS")],
+        legend=[], notes=[], classification="", schedule_title="", legend_title="")
+    office_notes(K.FOUNDATION, s, ["4773.1 2015"], "N3")
+    office_notes(K.FOUNDATION, s, ["4773.1 2015"], "N3")
+    assert s.schedule[0].text == EP_TEXT and "350 WIDE (ALONG THE WALL)" in EP_TEXT
+    assert sum("5.2.6" in n for n in s.notes) == 1 and not any("TIE-DOWN BAR" in n for n in s.notes)
+    assert office_checks.engaged_pier_width(s, "F") == []  # 350 > 240
+    s.schedule[1] = ScheduleItem(tag="B1", text="2/360x63 LVL BEARER")
+    assert office_checks.engaged_pier_width(s, "F")
+
+
+def test_base_wall_height_against_ncc_5_2_6():
+    from app import office_checks
+
+    def sheet(*texts):
+        return MarkupSheet.model_construct(
+            source_page_number=1, plan_region=Box(x1=0, y1=0, x2=1, y2=1),
+            elements=[Element(kind="callout", tag="", start=Point(x=0.1, y=0.1), end=Point(x=0.1, y=0.1), text=t)
+                      for t in texts], schedule=[], legend=[], notes=[], classification="", schedule_title="",
+            legend_title="")
+    t = "FOOTING & FLOOR PLAN"
+    assert office_checks.base_wall_height(sheet("BRICK BASE WALL UP TO ABOUT 0.9 M HIGH. TYPICAL."), t) == []
+    w = office_checks.base_wall_height(sheet("BRICK BASE WALL UP TO ABOUT 1.4 M HIGH AT THE NE CORNER."), t)
+    assert w and "1.2 m" in w[0] and "isolated piers" in w[0]
+    w = office_checks.base_wall_height(sheet("BRICK BASE WALL UP TO ABOUT 2.0 M HIGH."), t)
+    assert w and "double brick" in w[0]
+    w = office_checks.base_wall_height(sheet("BRICK BASE WALL UP TO ABOUT 2.55 M HIGH AT NE CORNER."), t)
+    assert w and "by the engineer" in w[0]
+
