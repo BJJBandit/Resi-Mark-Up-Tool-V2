@@ -419,3 +419,47 @@ def test_sheets_in_order_floor_walls_roof():
     doc = pymupdf.open(stream=out)
     titles = [next(l for l in doc[i].get_text().splitlines() if "PLAN" in l) for i in range(3)]
     assert titles == ["FOOTING & FLOOR PLAN", "WALL FRAMING PLAN", "ROOF FRAMING PLAN"]
+
+
+def test_doubled_engaged_pier_at_a_bearer_end_is_merged():
+    """markup 63: two engaged piers 9 pt apart at the end of the east bearer - the one on the wall
+    line stays."""
+    import pymupdf
+    from app import pdf as P
+    pg = pymupdf.open().new_page(width=1190, height=842)
+    s = _sheet([_el("member", "SF1", 300, 470, 650, 470), _el("member", "B1", 578.5, 190, 578.5, 470),
+                _el("pier", "EP1", 578.5, 470), _el("pier", "EP1", 584, 475), _el("pier", "EP1", 462, 470)])
+    out = P._piers_to_engaged(s, pg, "FOOTINGS")
+    eps = sorted((round(e.start.x * 1190, 1), round(e.start.y * 842, 1)) for e in s.elements if e.tag == "EP1")
+    assert eps == [(462.0, 470.0), (578.5, 470.0)] and any("merged" in o for o in out)
+
+
+def test_columns_on_one_line_with_their_bearer_and_a_pad_under_each():
+    """markup 64: deck columns at x 280 and 286 with DB1 at 286, south row at y 516-518 with DB1 at
+    513, and the SW column with no pier - columns go on the bearer lines, each on a pad pier."""
+    import pymupdf
+    from app import pdf as P
+    pg = pymupdf.open().new_page(width=1190, height=842)
+    els = [_el("member", "DB1", 285.6, 270, 285.6, 516), _el("member", "DB1", 323.7, 512.8, 587.5, 512.8),
+           _el("column", "C1", 279.9, 391.5), _el("column", "C1", 285.6, 516.2), _el("column", "C1", 392.1, 518),
+           _el("column", "C1", 579.5, 518),
+           _el("pier", "P1", 279.9, 391.5), _el("pier", "P1", 392.1, 518), _el("pier", "P1", 579.5, 518),
+           _el("pier", "BP1", 285.6, 348.8)]
+    s = _sheet(els, [("P1", "450 DIA BORED PIER"), ("C1", "89x3.5 SHS")])
+    out = P._columns_and_pads(s, pg, "FOOTINGS")
+    cols = sorted((round(e.start.x * 1190, 1), round(e.start.y * 842, 1)) for e in s.elements if e.kind == "column")
+    assert cols == [(285.6, 391.5), (285.6, 512.8), (392.1, 512.8), (579.5, 512.8)]
+    pads = sorted((round(e.start.x * 1190, 1), round(e.start.y * 842, 1)) for e in s.elements if e.tag == "P1")
+    assert pads == cols  # one pad pier under every column
+    assert out
+
+
+def test_outrigger_beam_ends_at_its_column():
+    import pymupdf
+    from app import pdf as P
+    pg = pymupdf.open().new_page(width=1190, height=842)
+    s = _sheet([_el("member", "VB1", 392.1, 475.8, 392.1, 520.7), _el("column", "C1", 392.1, 512.8),
+                _el("column", "C1", 579.5, 512.8)])
+    P._columns_and_pads(s, pg, "ROOF")
+    vb = s.elements[0]
+    assert round(vb.end.y * 842, 1) == 512.8
