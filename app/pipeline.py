@@ -109,9 +109,22 @@ DOME_NOTE = "DOME TOP OF PIERS TO PREVENT PONDING. TYPICAL."
 
 
 AS4773_NOTE = "ENGAGED PIERS AND BRICK BASE WALLS TO AS 4773.1 - ENGINEER TO CONFIRM."
+# AS 4773.1:2015 Table 9.2 (Note 1, Clause 6.7.2): at N3 engaged piers need a full-height tie-down bar.
+EP_TIE_DOWN = ("1/N12 FULL-HEIGHT TIE-DOWN BAR IN EACH ENGAGED PIER, TIED TO THE FOOTING AND FIXED TO THE FLOOR "
+               "FRAMING / WALL PLATE AT THE TOP (AS 4773.1 TABLE 9.2 NOTE 1, CL 6.7.2)")
 
 
-def office_notes(kind: SheetKind, sheet: MarkupSheet, references: list[str] | None = None) -> None:
+def _wind_class(job: "JobInput", result: "JobResult") -> str:
+    """The wind class the sheets are drawn for: the design's, else the geotech review's, else the form's."""
+    for v in (getattr(result.design, "wind_classification_used", None),
+              getattr(result.geotech, "wind_classification", None), getattr(job, "wind_class", None)):
+        m = re.search(r"\b([NC]\d)\b", str(v or "").upper())
+        if m:
+            return m.group(1)
+    return ""
+
+
+def office_notes(kind: SheetKind, sheet: MarkupSheet, references: list[str] | None = None, wind: str = "") -> None:
     """Standing office notes the sheet always carries (office_rules.md), once, whatever Claude
     wrote: footing sheets with piers - 'DOME TOP OF PIERS TO PREVENT PONDING. TYPICAL.'; footing
     sheets with engaged piers when AS 4773.1 was not supplied - the AS 4773.1 engineer check."""
@@ -124,6 +137,17 @@ def office_notes(kind: SheetKind, sheet: MarkupSheet, references: list[str] | No
     supplied = any(re.search(r"4773", r or "") for r in (references or []))
     if has_ep and not supplied and not any("4773" in n and "CONFIRM" in n.upper() for n in sheet.notes):
         sheet.notes.append(f"-{AS4773_NOTE}")
+    if has_ep and wind == "N3":
+        # Table 9.2 gives N3 spacings only for piers with the Note 1 tie-down.
+        for i, item in enumerate(sheet.schedule):
+            if re.match(r"EP\d*$", item.tag.strip().upper()) and "TIE-DOWN" not in item.text.upper():
+                sheet.schedule[i] = item.model_copy(update={"text": f"{item.text}, WITH 1/N12 FULL-HEIGHT TIE-DOWN BAR"})
+        if not any("TIE-DOWN BAR" in n.upper() for n in sheet.notes):
+            sheet.notes.append(f"-WIND CLASS N3: {EP_TIE_DOWN}.")
+    elif has_ep and re.fullmatch(r"N[4-6]|C\d", wind or ""):
+        if not any("TABLE 9.2" in n.upper() and "ENGINEER" in n.upper() for n in sheet.notes):
+            sheet.notes.append(f"-WIND CLASS {wind}: ENGAGED PIERS AND BASE WALLS OUTSIDE AS 4773.1 TABLE 9.2 - "
+                               "BY THE ENGINEER.")
 
 
 DOUBLE_LEDGER_RULE = (
@@ -1066,7 +1090,7 @@ def draft_pdf(job: JobInput, result: JobResult) -> tuple[bytes, int]:
     for kind, sheet in sheets.items():
         have = {_norm(n) for n in sheet.notes}
         sheet.notes += [_as_note(n) for n in job.sheet_notes if _norm(n) not in have]
-        office_notes(kind, sheet, result.references)
+        office_notes(kind, sheet, result.references, _wind_class(job, result))
         if job.double_ledger:
             double_ledgers(sheet)
         if job.details and kind != SheetKind.ARTICULATION:
@@ -1100,7 +1124,7 @@ def _build(job: JobInput, result: JobResult) -> None:
     for kind, sheet in result.sheets.items():
         have = {_norm(n) for n in sheet.notes}
         sheet.notes += [_as_note(n) for n in job.sheet_notes if _norm(n) not in have]
-        office_notes(kind, sheet, result.references)
+        office_notes(kind, sheet, result.references, _wind_class(job, result))
         if job.double_ledger:
             double_ledgers(sheet)
         if job.details and kind != SheetKind.ARTICULATION:
