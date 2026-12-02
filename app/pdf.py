@@ -2376,6 +2376,130 @@ def _bearers_off_base_walls(sheet: MarkupSheet, pts, put, title: str, reach: flo
     return out
 
 
+def _columns_and_pads(sheet: MarkupSheet, page: pymupdf.Page, title: str, reach: float = 9.0) -> list[str]:
+    """Columns as the engineers set them out: a row of columns (deck / verandah posts) on ONE line,
+    the deck bearer / verandah beam it carries or is bolted to on that same line, and a pad pier
+    under every column (footing sheets). Columns within `reach` pt of a common line are put on it
+    (on the beam's line when a beam runs along them); a deck bearer / verandah beam running parallel
+    within `reach` of the line is moved onto it; a pier near a column is moved under it, else a P1
+    is added. Returns warnings."""
+    w, h = page.rect.width, page.rect.height
+
+    def P_(e):
+        return pymupdf.Point(e.start.x * w, e.start.y * h)
+
+    def put_pt(k, p):
+        sheet.elements[k] = sheet.elements[k].model_copy(
+            update={"start": Point(x=p.x / w, y=p.y / h), "end": Point(x=p.x / w, y=p.y / h)})
+
+    cols = [k for k, e in enumerate(sheet.elements) if e.kind == "column"]
+    if not cols:
+        return []
+    beams = [k for k, e in enumerate(sheet.elements) if e.kind == "member" and _prefix(e.tag) in ("VB", "DB", "RB")]
+    moved_cols = moved_beams = 0
+    for vertical in (True, False):
+        key = (lambda p: p.x) if vertical else (lambda p: p.y)
+        along = (lambda p: p.y) if vertical else (lambda p: p.x)
+        pts = sorted(cols, key=lambda k: key(P_(sheet.elements[k])))
+        groups: list[list[int]] = []
+        for k in pts:
+            if groups and abs(key(P_(sheet.elements[k])) - key(P_(sheet.elements[groups[-1][0]]))) <= reach:
+                groups[-1].append(k)
+            else:
+                groups.append([k])
+        for g in groups:
+            if len(g) < 2:
+                continue
+            cs = [key(P_(sheet.elements[k])) for k in g]
+            lo, hi = min(along(P_(sheet.elements[k])) for k in g), max(along(P_(sheet.elements[k])) for k in g)
+            # a beam running along this row decides the line
+            line = None
+            for b in beams:
+                a, bb = pts_of(sheet.elements[b], w, h)
+                if vertical != (abs(bb.y - a.y) > abs(bb.x - a.x)):
+                    continue
+                c = (a.x + bb.x) / 2 if vertical else (a.y + bb.y) / 2
+                b_lo, b_hi = sorted((along(a), along(bb)))
+                if abs(c - sum(cs) / len(cs)) <= reach and min(b_hi, hi) - max(b_lo, lo) > 0:
+                    line = c if line is None else line
+            if line is None:
+                line = sorted(cs)[len(cs) // 2]
+            for k in g:
+                p = P_(sheet.elements[k])
+                q = pymupdf.Point(line, p.y) if vertical else pymupdf.Point(p.x, line)
+                if abs(q - p) > 0.2:
+                    put_pt(k, q)
+                    moved_cols += 1
+            for b in beams:
+                e = sheet.elements[b]
+                a, bb = pts_of(e, w, h)
+                if vertical != (abs(bb.y - a.y) > abs(bb.x - a.x)):
+                    continue
+                c = (a.x + bb.x) / 2 if vertical else (a.y + bb.y) / 2
+                b_lo, b_hi = sorted((along(a), along(bb)))
+                if 0.2 < abs(c - line) <= reach and min(b_hi, hi + reach) - max(b_lo, lo - reach) > 0:
+                    if vertical:
+                        na, nb = pymupdf.Point(line, a.y), pymupdf.Point(line, bb.y)
+                    else:
+                        na, nb = pymupdf.Point(a.x, line), pymupdf.Point(bb.x, line)
+                    sheet.elements[b] = e.model_copy(update={"start": Point(x=na.x / w, y=na.y / h),
+                                                             "end": Point(x=nb.x / w, y=nb.y / h)})
+                    moved_beams += 1
+    # A beam ending at a column (a verandah outrigger, a bearer onto a post) ends exactly at it.
+    colpts = [P_(sheet.elements[k]) for k in cols]
+    for b in beams:
+        e = sheet.elements[b]
+        a, bb = pts_of(e, w, h)
+        u = bb - a
+        L = abs(u)
+        if L < 1:
+            continue
+        u = u / L
+        ends = [a, bb]
+        for i in (0, 1):
+            for c in colpts:
+                t = (c - a).x * u.x + (c - a).y * u.y
+                off = abs(c - (a + u * t))
+                if off <= 1.5 and abs(t - (0 if i == 0 else L)) <= reach and abs(ends[i] - c) > 0.2:
+                    ends[i] = a + u * t
+                    moved_beams += 1
+                    break
+        if ends[0] != a or ends[1] != bb:
+            sheet.elements[b] = e.model_copy(update={"start": Point(x=ends[0].x / w, y=ends[0].y / h),
+                                                     "end": Point(x=ends[1].x / w, y=ends[1].y / h)})
+    out = []
+    if moved_cols or moved_beams:
+        out.append(f"{title}: columns lined up ({moved_cols} moved{f', {moved_beams} beam / bearer line(s) moved onto them' if moved_beams else ''})")
+    # Pad piers under the columns (sheets that draw piers - the footing / floor sheets).
+    if not any(e.kind == "pier" for e in sheet.elements):
+        return out
+    sched = [s.tag.strip().upper() for s in sheet.schedule]
+    pad_tag = next((t for t in sched if _prefix(t) == "P"), "P1")
+    used, added, shifted = set(), 0, 0
+    for k in [k for k, e in enumerate(sheet.elements) if e.kind == "column"]:
+        c = P_(sheet.elements[k])
+        cand = [(abs(P_(e) - c), j) for j, e in enumerate(sheet.elements)
+                if e.kind == "pier" and _prefix(e.tag) == "P" and j not in used and abs(P_(e) - c) <= 2.5 * reach]
+        if cand:
+            d, j = min(cand)
+            used.add(j)
+            if d > 0.2:
+                put_pt(j, c)
+                shifted += 1
+            continue
+        sheet.elements.append(Element(kind="pier", tag=pad_tag, start=sheet.elements[k].start,
+                                      end=sheet.elements[k].start, text=""))
+        used.add(len(sheet.elements) - 1)
+        added += 1
+    if added or shifted:
+        out.append(f"{title}: pad piers under the columns ({shifted} moved under their column, {added} added)")
+    return out
+
+
+def pts_of(e: Element, w: float, h: float) -> tuple[pymupdf.Point, pymupdf.Point]:
+    return pymupdf.Point(e.start.x * w, e.start.y * h), pymupdf.Point(e.end.x * w, e.end.y * h)
+
+
 def _piers_to_engaged(sheet: MarkupSheet, page: pymupdf.Page, title: str) -> list[str]:
     """Bored piers on a perimeter footing next to an engaged pier: every engaged pier (at each
     bearer end) stands on its own P1, so a separate P1 drawn within about 900 mm of one on the same
@@ -2651,7 +2775,7 @@ def _sync_columns(sheet: MarkupSheet, idx: int, master, title: str) -> list[str]
         old = sorted((round(e.start.x, 3), round(e.start.y, 3)) for e in sheet.elements
                      if e.kind == "column" and e.tag.strip().upper() == tag)
         new = sorted((round(e.start.x, 3), round(e.start.y, 3)) for e in by_tag[tag])
-        if len(old) == len(new) and all(abs(a[0] - b[0]) < 0.004 and abs(a[1] - b[1]) < 0.004
+        if len(old) == len(new) and all(abs(a[0] - b[0]) < 0.0002 and abs(a[1] - b[1]) < 0.0002
                                         for a, b in zip(old, new)):
             continue
         sheet.elements = [e for e in sheet.elements if not (e.kind == "column" and e.tag.strip().upper() == tag)] \
@@ -3015,6 +3139,7 @@ def _markup_sheet(out, src, meta: SheetMeta, kind: SheetKind, sheet: MarkupSheet
             warnings.append(f"{dwg_no}: bearers not checked against the footing sheet ({e})")
         try:
             warnings += _piers_to_engaged(sheet, src[idx], SHEET_TITLES[kind])
+            warnings += _columns_and_pads(sheet, src[idx], SHEET_TITLES[kind])
         except Exception as e:
             warnings.append(f"{dwg_no}: bored piers not matched to the engaged piers ({e})")
         try:
@@ -3361,6 +3486,7 @@ def _build_markup_pdf(
         try:
             warnings += _snap_to_drawing(src[midx], ms, SHEET_TITLES[mk])
             _align_engaged_piers(ms, src[midx].rect)
+            warnings += _columns_and_pads(ms, src[midx], SHEET_TITLES[mk])
             meta.presnapped.add(mk)
             meta.columns = (midx, [e for e in ms.elements if e.kind == "column"], SHEET_TITLES[mk])
         except Exception as e:
