@@ -1165,6 +1165,8 @@ def _masonry_tags(sheet: MarkupSheet) -> set[str]:
 
 
 EP_MAX_MM = float(os.environ.get("ENGAGED_PIER_SPACING_MM", "1800"))
+# An opening-side / point-load engaged pier within this of another on the same wall is the same pier.
+EP_MERGE_MM = float(os.environ.get("ENGAGED_PIER_MERGE_MM", "900"))
 
 
 def _engaged_piers_along_walls(page, sheet: MarkupSheet, m: "PlanMap") -> int:
@@ -2616,7 +2618,7 @@ def pts_of(e: Element, w: float, h: float) -> tuple[pymupdf.Point, pymupdf.Point
 def _engaged_piers_at_openings(sheet: MarkupSheet, page: pymupdf.Page, idx: int, wall_points, title: str) -> list[str]:
     """NCC 5.2.6: engaged piers under each side of every window / door opening and under concentrated
     roof loads. Each lintel end (a jamb) and double stud / column on the wall sheet (same page) that
-    sits on a brick base wall gets an engaged pier on it, unless one is within ~400 mm."""
+    sits on a brick base wall gets an engaged pier on it, unless one is within EP_MERGE_MM (900)."""
     if not wall_points or wall_points[0] != idx or not wall_points[1]:
         return []
     from .pipeline import EP_TEXT, non_bearing_footings, on_slab_edge, slab_boxes
@@ -2626,7 +2628,7 @@ def _engaged_piers_at_openings(sheet: MarkupSheet, page: pymupdf.Page, idx: int,
     except Exception:
         scale = None
     reach = mm_to_pt(300, scale) if scale else 8.0
-    twin = mm_to_pt(400, scale) if scale else 10.0
+    twin = mm_to_pt(EP_MERGE_MM, scale) if scale else 20.0
     skip, boxes = non_bearing_footings(sheet), slab_boxes(sheet)
     walls = [pts_of(e, w, h) for e in sheet.elements if e.kind == "member" and _prefix(e.tag) == "SF"
              and e.tag.strip().upper() not in skip and not on_slab_edge(e.start, e.end, boxes)]
@@ -2689,22 +2691,37 @@ def _piers_to_engaged(sheet: MarkupSheet, page: pymupdf.Page, title: str) -> lis
             best = min(best, abs(p - (a + d * t)))
         return best
 
-    # Two engaged piers at one spot (one lined up on the bearer end, one left where Claude put it):
-    # one engaged pier - the one on the wall line is kept.
+    # Two engaged piers at one spot (one lined up on the bearer end, one left where Claude put it),
+    # or a jamb / point-load pier just off a bearer-end pier on the same wall (markup 67: 52 engaged
+    # piers, most in pairs 400-800 apart): one engaged pier. The bearer-end pier is kept - it already
+    # sits under the opening side (NCC 5.2.6) - then the one on the wall line.
     twin = mm_to_pt(400, scale) if scale else 8.0
+    near_ep = mm_to_pt(EP_MERGE_MM, scale) if scale else 25.0
+    at_end = mm_to_pt(150, scale) if scale else 4.0
+    b_ends = [p for e in sheet.elements if e.kind == "member" and _prefix(e.tag) in ("B", "DB")
+              for p in (P_(e), pymupdf.Point(e.end.x * w, e.end.y * h))]
+
+    def bearer_end(p):
+        return min((abs(p - q) for q in b_ends), default=1e9) <= at_end
+
+    def same_wall(p, q):
+        return abs(p.x - q.x) <= 6 or abs(p.y - q.y) <= 6
+
     ep_idx = sorted((k for k, e in enumerate(sheet.elements) if e.kind == "pier" and _prefix(e.tag) == "EP"),
-                    key=lambda k: off_wall(P_(sheet.elements[k])))
+                    key=lambda k: (not bearer_end(P_(sheet.elements[k])), off_wall(P_(sheet.elements[k]))))
     kept, dup = [], set()
     for k in ep_idx:
         p = P_(sheet.elements[k])
-        if any(abs(p - q) <= twin for q in kept):
+        if any(abs(p - q) <= twin for q in kept) or (
+                not bearer_end(p) and any(abs(p - q) <= near_ep and same_wall(p, q) for q in kept)):
             dup.add(k)
         else:
             kept.append(p)
     out_dup = []
     if dup:
         sheet.elements = [e for k, e in enumerate(sheet.elements) if k not in dup]
-        out_dup = [f"{title}: {len(dup)} doubled engaged pier(s) merged (two drawn at one bearer end)"]
+        out_dup = [f"{title}: {len(dup)} engaged pier(s) merged into the engaged pier beside them (within "
+                   f"{EP_MERGE_MM:.0f} on the same wall - the bearer-end pier also carries the opening side)"]
     eps = [P_(e) for e in sheet.elements if e.kind == "pier" and _prefix(e.tag) == "EP"]
     near = mm_to_pt(900, scale) if scale else 25.0
     gap_max = mm_to_pt(3000, scale) if scale else 85.0

@@ -534,3 +534,18 @@ def test_engaged_piers_under_opening_jambs_and_point_loads():
     xs = sorted(round(e.start.x * W) for e in s.elements if e.tag == "EP1")
     assert xs == [250, 330, 400, 520] and out
     assert any(i.tag == "EP1" for i in s.schedule)
+
+
+def test_opening_engaged_pier_beside_a_bearer_end_pier_is_merged():
+    """markup 67: 52 engaged piers - jamb / point-load piers 375-660 mm off the bearer-end piers on
+    the same wall. One pier each: the bearer-end one stays; a jamb pier clear of others stays."""
+    import pymupdf
+    from app import pdf as P
+    pg = pymupdf.open().new_page(width=1190, height=842)  # no scale: 25 pt merge reach
+    els = [_el("member", "SF1", 100, 200, 500, 200)]
+    els += [_el("member", "B1", x, 200, x, 450) for x in (200, 258, 316)]
+    els += [_el("pier", "EP1", x, 200) for x in (218, 200, 258, 300, 316, 380)]
+    s = _sheet(els)
+    out = P._piers_to_engaged(s, pg, "FOOTINGS")
+    eps = sorted(round(e.start.x * 1190) for e in s.elements if e.tag == "EP1")
+    assert eps == [200, 258, 316, 380] and any("merged" in o for o in out)
