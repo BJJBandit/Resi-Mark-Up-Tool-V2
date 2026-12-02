@@ -1192,3 +1192,35 @@ def test_n3_engaged_piers_get_the_table_9_2_tie_down():
     assert n3.schedule[0].text.endswith("WITH 1/N12 FULL-HEIGHT TIE-DOWN BAR")
     assert sum("TIE-DOWN BAR" in n for n in n3.notes) == 1 and any("TABLE 9.2 NOTE 1" in n for n in n3.notes)
     assert any("BY THE ENGINEER" in n for n in n4.notes)
+
+
+def test_engaged_pier_schedule_says_it_projects_350():
+    from app.pipeline import EP_TEXT, office_notes
+    s = MarkupSheet.model_construct(
+        source_page_number=1, plan_region=Box(x1=0, y1=0, x2=1, y2=1),
+        elements=[Element(kind="pier", tag="EP1", start=Point(x=0.5, y=0.5), end=Point(x=0.5, y=0.5), text="")],
+        schedule=[ScheduleItem(tag="EP1", text="350x230 BRICK ENGAGED PIER BONDED INTO BASE WALL, ON P1")],
+        legend=[], notes=[], classification="", schedule_title="", legend_title="")
+    office_notes(K.FOUNDATION, s, ["4773.1 2015"], "N2")
+    assert s.schedule[0].text == EP_TEXT and "350 PROJECTING" in EP_TEXT
+
+
+def test_scale_from_the_title_block_then_drawing_labels_not_falls():
+    from app.snap import drawing_scale, drawing_label_scales, title_block_scale
+    doc = pymupdf.open()
+    a3 = doc.new_page(width=1190.55, height=841.89)
+    a3.insert_text((60, 300), "Set down shower floors to accommodate 1:80 fall to waste", fontsize=8)
+    a3.insert_text((60, 320), "MAX. 1:10 SLOPE", fontsize=8)
+    a3.insert_text((60, 340), "1:100 and connected to the legal point of stormwater discharge", fontsize=8)
+    a3.insert_text((60, 780), "DO NOT SCALE", fontsize=8)
+    assert drawing_label_scales(a3) == [] and title_block_scale(a3) == (None, "")
+    a3.insert_text((850, 800), "Scale", fontsize=8)
+    a3.insert_text((900, 800), "As indicated", fontsize=8)
+    assert title_block_scale(a3) == (None, "as indicated")
+    a3.insert_text((400, 600), "GROUND FLOOR PLAN 1:50", fontsize=10)
+    assert drawing_scale(a3) == (50, "drawing scale on the sheet (title block: as indicated)")
+    b = doc.new_page(width=1190.55, height=841.89)
+    b.insert_text((850, 800), "Scale", fontsize=8)
+    b.insert_text((900, 800), "1 : 100", fontsize=8)
+    b.insert_text((400, 600), "GROUND FLOOR PLAN 1:50", fontsize=10)  # the title block comes first
+    assert drawing_scale(b) == (100, "title block")

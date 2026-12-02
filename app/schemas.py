@@ -53,9 +53,12 @@ class PageRole(Strict):
     page_number: int = Field(description="1-based page number in the architectural set.")
     title: str
     kind: str = Field(description="site plan, floor plan, roof plan, elevation, section, detail, notes or other.")
-    scale: str = Field(default="", description="The scale printed for this drawing (title block or under the "
-                       "view), with the paper size when given, e.g. '1:100 @ A1', '1:200 @ A3', '1:100'; "
-                       "'not shown' if none.")
+    scale: str = Field(default="", description="The scale of this drawing, looked for in this order: the sheet's "
+                       "TITLE BLOCK ('Scale 1:100', '1:100 @ A1'); if it says 'as indicated' / gives none, the scale "
+                       "printed under or beside the view ('GROUND FLOOR PLAN 1:100'); if neither, the scale a "
+                       "dimension string gives (its figure against the length of its dimension line) - then say "
+                       "'from dimensions'. With the paper size when given, e.g. '1:100 @ A1', '1:200 @ A3', "
+                       "'1:100'. Not falls, grades or slopes ('1:80 fall', 'max 1:4'). 'not shown' if none.")
 
 
 class LoadPathStep(Strict):

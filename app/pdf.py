@@ -2396,7 +2396,79 @@ def _bearers_off_base_walls(sheet: MarkupSheet, pts, put, title: str, reach: flo
     return out
 
 
-def _columns_and_pads(sheet: MarkupSheet, page: pymupdf.Page, title: str, reach: float = 9.0) -> list[str]:
+def _post_symbols(page: pymupdf.Page, scale: int | None) -> list[pymupdf.Point]:
+    """The architect's posts on the plan: small squares about 75-130 mm across (a 90x90 post /
+    89 SHS), centres in displayed page coordinates."""
+    if not scale:
+        return []
+    lo, hi = mm_to_pt(75, scale), mm_to_pt(130, scale)
+    m = page.rotation_matrix
+    out = []
+    for g in page.get_drawings():
+        r = g["rect"] * m
+        if lo <= r.width <= hi and lo <= r.height <= hi and abs(r.width - r.height) <= 0.25 * max(r.width, r.height):
+            c = pymupdf.Point((r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2)
+            if all(abs(c - q) > 0.5 for q in out):
+                out.append(c)
+    return out
+
+
+def _columns_to_posts(sheet: MarkupSheet, page: pymupdf.Page, title: str) -> list[str]:
+    """Columns where the architect draws the posts: each column moves onto the post symbol within
+    about 600 mm of it; a post on a deck bearer / verandah beam line (within its length) with no
+    column near it gets one. Run on the master sheet, before the columns are lined up and copied."""
+    try:
+        scale = drawing_scale(page, Geometry(page))[0]
+    except Exception:
+        scale = None
+    posts = _post_symbols(page, scale)
+    cols = [k for k, e in enumerate(sheet.elements) if e.kind == "column"]
+    if not posts or not cols:
+        return []
+    w, h = page.rect.width, page.rect.height
+    reach = mm_to_pt(600, scale)
+
+    def P_(e):
+        return pymupdf.Point(e.start.x * w, e.start.y * h)
+
+    used, moved = set(), 0
+    for k in sorted(cols, key=lambda k: min(abs(P_(sheet.elements[k]) - q) for q in posts)):
+        c = P_(sheet.elements[k])
+        cand = [(abs(c - q), j) for j, q in enumerate(posts) if j not in used and abs(c - q) <= reach]
+        if not cand:
+            continue
+        d, j = min(cand)
+        used.add(j)
+        if d > 0.3:
+            q = posts[j]
+            sheet.elements[k] = sheet.elements[k].model_copy(
+                update={"start": Point(x=q.x / w, y=q.y / h), "end": Point(x=q.x / w, y=q.y / h)})
+            moved += 1
+    # Posts on a deck bearer / verandah beam line with no column: add one (same tag as the row's).
+    tag = next((sheet.elements[k].tag for k in cols if sheet.elements[k].tag), "C1")
+    beams = [pts_of(e, w, h) for e in sheet.elements if e.kind == "member" and _prefix(e.tag) in ("VB", "DB", "RB")]
+    added = 0
+    for j, q in enumerate(posts):
+        if j in used or any(abs(q - P_(e)) <= reach for e in sheet.elements if e.kind == "column"):
+            continue
+        for a, b in beams:
+            d = b - a
+            L2 = d.x * d.x + d.y * d.y
+            if L2 < 1:
+                continue
+            t = ((q - a).x * d.x + (q - a).y * d.y) / L2
+            if -0.02 <= t <= 1.02 and abs(q - (a + d * t)) <= mm_to_pt(75, scale):  # ON the line
+                sheet.elements.append(Element(kind="column", tag=tag, start=Point(x=q.x / w, y=q.y / h),
+                                              end=Point(x=q.x / w, y=q.y / h), text=""))
+                added += 1
+                break
+    if not (moved or added):
+        return []
+    return [f"{title}: columns set on the architect's posts ({moved} moved{f', {added} added at posts on the beam / bearer lines' if added else ''}) - check"]
+
+
+def _columns_and_pads(sheet: MarkupSheet, page: pymupdf.Page, title: str, reach: float = 9.0,
+                      move_columns: bool = True) -> list[str]:
     """Columns as the engineers set them out: a row of columns (deck / verandah posts) on ONE line,
     the deck bearer / verandah beam it carries or is bolted to on that same line, and a pad pier
     under every column (footing sheets). Columns within `reach` pt of a common line are put on it
@@ -2442,8 +2514,8 @@ def _columns_and_pads(sheet: MarkupSheet, page: pymupdf.Page, title: str, reach:
                 b_lo, b_hi = sorted((along(a), along(bb)))
                 if abs(c - sum(cs) / len(cs)) <= reach and min(b_hi, hi) - max(b_lo, lo) > 0:
                     line = c if line is None else line
-            if line is None:
-                line = sorted(cs)[len(cs) // 2]
+            if line is None or not move_columns:
+                line = sorted(cs)[len(cs) // 2]  # (columns copied from the master sheet stay put)
             for k in g:
                 p = P_(sheet.elements[k])
                 q = pymupdf.Point(line, p.y) if vertical else pymupdf.Point(p.x, line)
@@ -2465,7 +2537,8 @@ def _columns_and_pads(sheet: MarkupSheet, page: pymupdf.Page, title: str, reach:
                     sheet.elements[b] = e.model_copy(update={"start": Point(x=na.x / w, y=na.y / h),
                                                              "end": Point(x=nb.x / w, y=nb.y / h)})
                     moved_beams += 1
-    # A beam ending at a column (a verandah outrigger, a bearer onto a post) ends exactly at it.
+    # A beam ending at a column (a verandah outrigger, a bearer onto a post) runs through the column
+    # and ends exactly at it - moved sideways onto it if it is a little off.
     colpts = [P_(sheet.elements[k]) for k in cols]
     for b in beams:
         e = sheet.elements[b]
@@ -2475,6 +2548,18 @@ def _columns_and_pads(sheet: MarkupSheet, page: pymupdf.Page, title: str, reach:
         if L < 1:
             continue
         u = u / L
+        n = pymupdf.Point(-u.y, u.x)
+        shift = None
+        for i in (0, 1):
+            for c in colpts:
+                t = (c - a).x * u.x + (c - a).y * u.y
+                off = (c - a).x * n.x + (c - a).y * n.y
+                if abs(off) <= reach and abs(t - (0 if i == 0 else L)) <= reach:
+                    shift = n * off if shift is None else shift
+                    break
+        if shift is not None and abs(shift) > 0.2:
+            a, bb = a + shift, bb + shift
+            moved_beams += 1
         ends = [a, bb]
         for i in (0, 1):
             for c in colpts:
@@ -2484,6 +2569,10 @@ def _columns_and_pads(sheet: MarkupSheet, page: pymupdf.Page, title: str, reach:
                     ends[i] = a + u * t
                     moved_beams += 1
                     break
+        if shift is not None and abs(shift) > 0.2 and ends == [a, bb]:
+            sheet.elements[b] = e.model_copy(update={"start": Point(x=a.x / w, y=a.y / h),
+                                                     "end": Point(x=bb.x / w, y=bb.y / h)})
+            continue
         if ends[0] != a or ends[1] != bb:
             sheet.elements[b] = e.model_copy(update={"start": Point(x=ends[0].x / w, y=ends[0].y / h),
                                                      "end": Point(x=ends[1].x / w, y=ends[1].y / h)})
@@ -3159,13 +3248,17 @@ def _markup_sheet(out, src, meta: SheetMeta, kind: SheetKind, sheet: MarkupSheet
             warnings.append(f"{dwg_no}: bearers not checked against the footing sheet ({e})")
         try:
             warnings += _piers_to_engaged(sheet, src[idx], SHEET_TITLES[kind])
-            warnings += _columns_and_pads(sheet, src[idx], SHEET_TITLES[kind])
         except Exception as e:
             warnings.append(f"{dwg_no}: bored piers not matched to the engaged piers ({e})")
-        try:
+        try:  # the master sheet's columns first, then this sheet's beams / pads to them
             warnings += _sync_columns(sheet, idx, meta.columns, SHEET_TITLES[kind])
         except Exception as e:
             warnings.append(f"{dwg_no}: columns not matched to the other sheets ({e})")
+        try:
+            synced = bool(meta.columns) and meta.columns[0] == idx and meta.columns[2] != SHEET_TITLES[kind]
+            warnings += _columns_and_pads(sheet, src[idx], SHEET_TITLES[kind], move_columns=not synced)
+        except Exception as e:
+            warnings.append(f"{dwg_no}: columns / beams not lined up ({e})")
     try:
         scale_ = drawing_scale(src[idx])[0]
         warnings += _spacing_check(sheet, src[idx], scale_, SHEET_TITLES[kind])
@@ -3506,6 +3599,7 @@ def _build_markup_pdf(
         try:
             warnings += _snap_to_drawing(src[midx], ms, SHEET_TITLES[mk])
             _align_engaged_piers(ms, src[midx].rect)
+            warnings += _columns_to_posts(ms, src[midx], SHEET_TITLES[mk])
             warnings += _columns_and_pads(ms, src[midx], SHEET_TITLES[mk])
             meta.presnapped.add(mk)
             meta.columns = (midx, [e for e in ms.elements if e.kind == "column"], SHEET_TITLES[mk])

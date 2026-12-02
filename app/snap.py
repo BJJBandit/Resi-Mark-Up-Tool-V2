@@ -349,32 +349,176 @@ def scale_for_page(text: str, page: pymupdf.Page) -> list[int]:
     return out
 
 
+_NOT_A_SCALE = re.compile(r"FALL|GRADE|GRADIENT|SLOPE|BATTER|RAMP|PITCH|STORMWATER|DISCHARGE|PIPE|DRAIN|"
+                          r"SHOWER|WASTE|MIN\.?\b|MAX\.?\b|MINIMUM|MAXIMUM", re.I)
+_VIEW = re.compile(r"\bSCALE\b|PLAN|ELEVATION|SECTION|DETAIL|LAYOUT|SETOUT|SET\s*OUT", re.I)
+_AS_INDICATED = re.compile(r"AS\s+(?:INDICATED|SHOWN|NOTED)|\bNTS\b|N\.T\.S|VARIES", re.I)
+
+
+def _text_lines(page: pymupdf.Page) -> list[tuple[str, pymupdf.Rect]]:
+    out = []
+    for b in page.get_text("dict").get("blocks", []):
+        for ln in b.get("lines", []):
+            t = " ".join(sp.get("text", "") for sp in ln.get("spans", [])).strip()
+            if t:
+                out.append((t, pymupdf.Rect(ln["bbox"])))
+    return out
+
+
+def title_block_scale(page: pymupdf.Page) -> tuple[int | None, str]:
+    """The scale in the page's title block: a 'SCALE' label (not 'DO NOT SCALE') and the value beside
+    or under it ('1 : 100', '1:100 @ A3'). Returns (scale, '') or (None, 'as indicated' / '')."""
+    lines = _text_lines(page)
+    for t, r in lines:
+        if not re.search(r"\bSCALE\b", t, re.I) or re.search(r"NOT\s+(?:TO\s+)?SCALE|SCALED|SCALES\b", t, re.I):
+            continue
+        near = [t] + [t2 for t2, r2 in lines if (abs(r2.y0 - r.y0) <= 8 and 0 < r2.x0 - r.x0 <= 220)
+                      or (0 < r2.y0 - r.y1 <= 30 and r2.x0 < r.x1 + 120 and r2.x1 > r.x0 - 20)]
+        text = " ".join(near)
+        found = scale_for_page(text, page)
+        if found:
+            return found[0], ""
+        if _AS_INDICATED.search(text):
+            return None, "as indicated"
+    return None, ""
+
+
+def drawing_label_scales(page: pymupdf.Page) -> list[int]:
+    """Scales under / beside the drawings on the page ('GROUND FLOOR PLAN 1:100', a lone '1 : 100'),
+    not falls, grades or slopes ('1:80 fall to waste', 'MAX. 1:4', '1:100 ... stormwater')."""
+    out = []
+    for t, _ in _text_lines(page):
+        if not _SCALE_RX.search(t) or _NOT_A_SCALE.search(t):
+            continue
+        lone = re.fullmatch(r"\s*(?:SCALE\s*:?)?\s*1\s*:\s*\d{2,4}(?:\s*(?:@|AT)\s*A[0-4])?\s*", t, re.I)
+        if lone or _VIEW.search(t):
+            out += scale_for_page(t, page)
+    return out
+
+
+def dimension_scale(page: pymupdf.Page) -> int | None:
+    """The scale the dimension strings give: each dimension figure (300-30000 mm) against the
+    dimension line it sits on (parallel, just beside it, spanning it). The standard scale most of
+    them agree on (at least 3, within 8 %)."""
+    m = page.rotation_matrix
+    segs = []
+    for g in page.get_drawings():
+        for it in g["items"]:
+            if it[0] == "l":
+                p, q = it[1] * m, it[2] * m
+                if abs(q - p) > 10:
+                    segs.append((p, q))
+    votes: dict[int, int] = {}
+    for w in page.get_text("words"):
+        if not re.fullmatch(r"\d{3,5}", w[4]):
+            continue
+        val = int(w[4])
+        if not 900 <= val <= 30000:  # short dimensions (eaves, offsets) sit on leaders - unreliable
+            continue
+        r = pymupdf.Rect(w[:4]) * m
+        horiz = r.width >= r.height
+        c = pymupdf.Point((r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2)
+        best = None
+        for p, q in segs:
+            if horiz != (abs(q.x - p.x) >= abs(q.y - p.y)):
+                continue
+            lo, hi = sorted((p.x, q.x) if horiz else (p.y, q.y))
+            along, across = (c.x, (p.y + q.y) / 2 - c.y) if horiz else (c.y, (p.x + q.x) / 2 - c.x)
+            if lo + 2 < along < hi - 2 and abs(across) <= 8:
+                L = hi - lo
+                if best is None or abs(across) < best[0]:
+                    best = (abs(across), L)
+        if best:
+            est = val / (best[1] * 25.4 / 72)
+            sc = min(STANDARD_SCALES, key=lambda s_: abs(math.log(est / s_)))
+            if abs(est / sc - 1) <= 0.08:
+                votes[sc] = votes.get(sc, 0) + 1
+    if not votes:
+        return None
+    sc, n = max(votes.items(), key=lambda kv: kv[1])
+    return sc if n >= 4 and n >= 0.6 * sum(votes.values()) else None
+
+
 def drawing_scale(page: pymupdf.Page, geo: Geometry | None = None) -> tuple[int | None, str]:
-    """Plan scale on this page: printed on the sheet ('1:100', '1:100 @ A1' adjusted to the
-    page's paper size), else as read off the sheet by Claude (page.parent.scale_hints - CAD
-    text is often line work the app can't read), else printed elsewhere in the set, else
-    inferred from the wall thickness (most walls on a house plan are 90 mm studs).
-    Returns (scale, how) or (None, reason)."""
-    text = page.get_text("text")
-    found = scale_for_page(text, page)
+    """Plan scale on this page, in this order: the page's title block; the drawing scale labels on
+    the page (when the title block says 'as indicated' or gives none); Claude's reading of the sheet
+    (page.parent.scale_hints - CAD text is often line work the app can't read, title block
+    included); the title blocks of the other sheets; drawing labels elsewhere in the set; the
+    drawing's own dimension strings; and last the wall thickness (internal 90 mm studs). A scale is
+    checked against the dimensions where they give one. Returns (scale, how) or (None, reason)."""
+    dims = None
+    got: tuple[int | None, str] = (None, "")
+
+    def checked(sc: int, how: str) -> tuple[int, str]:
+        nonlocal dims
+        if dims is None:
+            try:
+                dims = dimension_scale(page) or 0
+            except Exception:
+                dims = 0
+        if dims and dims != sc:
+            return sc, f"{how}; the dimensions suggest 1:{dims} - check"
+        return sc, how
+
     hint = (getattr(page.parent, "scale_hints", None) or {}).get(page.number) or ""
     hinted = scale_for_page(hint, page)
-    with_paper = lambda t: _SCALE_RX.search(t or "") is not None and any(m.group(2) for m in _SCALE_RX.finditer(t))  # noqa: E731
-    # A plain '1:100' on the sheet loses to Claude's reading that names the paper ('1:100 @ A1').
-    if found and not (hinted and with_paper(hint) and not with_paper(text)):
-        return max(set(found), key=found.count), "printed on the sheet"
+    with_paper = lambda t: any(m.group(2) for m in _SCALE_RX.finditer(t or ""))  # noqa: E731
+    # Claude's reading that names the paper ('1:100 @ A1' - an A1 sheet printed on A3) beats a plain
+    # '1:100' read from the sheet's text, which can't say what paper it means.
+    if hinted and with_paper(hint):
+        return checked(hinted[0], f"read from the sheet ({hint})")
+    tb, why = title_block_scale(page)
+    if tb:
+        return checked(tb, "title block")
+    labels = drawing_label_scales(page)
+    if labels:
+        return checked(max(set(labels), key=labels.count),
+                       "drawing scale on the sheet" + (" (title block: as indicated)" if why else ""))
     if hinted:
-        return hinted[0], f"read from the sheet ({hint})"
-    found = [x for pg in page.parent for x in scale_for_page(pg.get_text("text"), page)]
-    if found:
-        return max(set(found), key=found.count), "printed in the drawing set"
+        return checked(hinted[0], f"read from the sheet ({hint})")
+    if why == "as indicated":  # this sheet's drawings carry their own scales: its dimensions next
+        try:
+            dims = dimension_scale(page)
+        except Exception:
+            dims = None
+        if dims:
+            return dims, "from the drawing dimensions (title block: as indicated)"
+    others = []
+    for pg in page.parent:
+        if pg.number != page.number:
+            try:
+                sc, _ = title_block_scale(pg)
+            except Exception:
+                sc = None
+            if sc:
+                others.append(sc)
+    if others:
+        return checked(max(set(others), key=others.count), "title block of another sheet in the set")
+    others = [x for pg in page.parent if pg.number != page.number for x in drawing_label_scales(pg)]
+    if others:
+        return checked(max(set(others), key=others.count), "drawing scale elsewhere in the set")
+    try:
+        dims = dimension_scale(page)
+    except Exception:
+        dims = None
+    if dims:
+        return dims, "from the drawing dimensions"
     if geo is not None:
-        ts = [round(w[3], 1) for w in geo.walls[0] + geo.walls[1] if 1.5 <= w[3] <= 8]
-        if ts:
-            t = max(set(ts), key=ts.count)
+        # The internal stud walls (about 90 mm) are the thinnest walls with a real share of the plan;
+        # external walls (cladding / veneer) and existing brick walls are thicker. Measured by wall
+        # LENGTH - counting pieces let the external walls win and read a 1:100 plan as 1:50 (McRobies).
+        by_t: dict[float, float] = {}
+        for w in geo.walls[0] + geo.walls[1]:
+            if 1.5 <= w[3] <= 8:
+                t = round(w[3] * 5) / 5  # 0.2 pt bins
+                by_t[t] = by_t.get(t, 0.0) + (w[2] - w[1])
+        total = sum(by_t.values())
+        if total > 0:
+            main = [t for t, L in by_t.items() if L >= 0.12 * total]
+            t = min(main) if main else max(by_t, key=by_t.get)
             est = 90 / (t * 25.4 / 72)  # 90 mm stud wall drawn t pt thick
-            best = min((50, 100, 200), key=lambda s: abs(math.log(est / s)))
-            if abs(math.log(est / best)) < 0.25:
+            best = min((50, 100, 200), key=lambda s_: abs(math.log(est / s_)))
+            if abs(math.log(est / best)) < 0.3:
                 return best, "inferred from wall thickness"
     return None, "scale not found"
 
