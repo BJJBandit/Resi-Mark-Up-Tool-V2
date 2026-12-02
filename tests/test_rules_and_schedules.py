@@ -1203,3 +1203,24 @@ def test_engaged_pier_schedule_says_it_projects_350():
         legend=[], notes=[], classification="", schedule_title="", legend_title="")
     office_notes(K.FOUNDATION, s, ["4773.1 2015"], "N2")
     assert s.schedule[0].text == EP_TEXT and "350 PROJECTING" in EP_TEXT
+
+
+def test_scale_from_the_title_block_then_drawing_labels_not_falls():
+    from app.snap import drawing_scale, drawing_label_scales, title_block_scale
+    doc = pymupdf.open()
+    a3 = doc.new_page(width=1190.55, height=841.89)
+    a3.insert_text((60, 300), "Set down shower floors to accommodate 1:80 fall to waste", fontsize=8)
+    a3.insert_text((60, 320), "MAX. 1:10 SLOPE", fontsize=8)
+    a3.insert_text((60, 340), "1:100 and connected to the legal point of stormwater discharge", fontsize=8)
+    a3.insert_text((60, 780), "DO NOT SCALE", fontsize=8)
+    assert drawing_label_scales(a3) == [] and title_block_scale(a3) == (None, "")
+    a3.insert_text((850, 800), "Scale", fontsize=8)
+    a3.insert_text((900, 800), "As indicated", fontsize=8)
+    assert title_block_scale(a3) == (None, "as indicated")
+    a3.insert_text((400, 600), "GROUND FLOOR PLAN 1:50", fontsize=10)
+    assert drawing_scale(a3) == (50, "drawing scale on the sheet (title block: as indicated)")
+    b = doc.new_page(width=1190.55, height=841.89)
+    b.insert_text((850, 800), "Scale", fontsize=8)
+    b.insert_text((900, 800), "1 : 100", fontsize=8)
+    b.insert_text((400, 600), "GROUND FLOOR PLAN 1:50", fontsize=10)  # the title block comes first
+    assert drawing_scale(b) == (100, "title block")
