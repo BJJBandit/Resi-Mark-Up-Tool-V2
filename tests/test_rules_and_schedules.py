@@ -801,13 +801,13 @@ def test_engaged_piers_at_bearer_ends_on_base_walls():
 
     els = [m("SF1", 0.2, 0.2, 0.6, 0.2), m("SF1", 0.6, 0.2, 0.6, 0.5), m("SF1", 0.6, 0.5, 0.2, 0.5), m("SF1", 0.2, 0.5, 0.2, 0.2),
            m("B1", 0.205, 0.3, 0.595, 0.3), m("B1", 0.205, 0.4, 0.595, 0.4),
-           m("P1", 0.2, 0.4, 0.2, 0.4, "pier"),  # existing pier at one bearer end -> re-tagged
+           m("P1", 0.2, 0.4, 0.2, 0.4, "pier"),  # footing P1 at one bearer end -> the EP1 sits on it
            m("P1", 0.4, 0.3, 0.4, 0.3, "pier")]  # mid-span pier stays P1
     s = sheet(els, [ScheduleItem(tag="P1", text="450 DIA BORED PIER"), ScheduleItem(tag="B1", text="2/240x45 F7 TP")])
     w = engaged_piers(s, "F")
     eps = [e for e in s.elements if e.tag == "EP1"]
-    assert len(eps) == 4 and "3 added, 1 pier(s) re-tagged" in w[0]
-    assert any(e.tag == "P1" for e in s.elements) and any(x.tag == "EP1" for x in s.schedule)
+    assert len(eps) == 4 and "4 added, 0 pier(s) re-tagged" in w[0]
+    assert sum(e.tag == "P1" for e in s.elements) == 2 and any(x.tag == "EP1" for x in s.schedule)
     assert all(abs(e.start.x - 0.2) < 1e-6 or abs(e.start.x - 0.6) < 1e-6 for e in eps)  # on the wall line
 
 

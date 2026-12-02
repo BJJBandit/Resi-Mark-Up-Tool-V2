@@ -1208,8 +1208,9 @@ def _ep_rect(m: "PlanMap", a: pymupdf.Point, horiz: bool) -> pymupdf.Rect:
 
 def _engaged_pier(page, e: Element, a: pymupdf.Point, m: "PlanMap") -> None:
     """An engaged pier as the engineers draw it: a filled red rectangle on the wall, to scale -
-    350 along the wall, 230 deep from its outside face into the building. No bored pier of its own:
-    the strip footing's P1s are at corners, steps, AJs and max 3000 centres (office practice)."""
+    350 along the wall, 230 deep from its outside face into the building. It needs no bored pier of
+    its own (the strip footing's P1s are at corners, steps, AJs and max 3000 centres) but may sit on
+    one - a P1 under it is its own element, drawn as a dashed circle."""
     horiz = True
     if m.masonry_lines:
         def dist(pq):
@@ -2616,10 +2617,10 @@ def _engaged_piers_at_openings(sheet: MarkupSheet, page: pymupdf.Page, idx: int,
 
 def _piers_to_engaged(sheet: MarkupSheet, page: pymupdf.Page, title: str) -> list[str]:
     """Engaged piers merged (two at one spot, or a point-load pier just off a bearer-end pier), then
-    bored piers on a perimeter footing next to an engaged pier: a P1 drawn within about 900 mm of
-    one is a pier put there for the bearer - removed, unless that leaves more than 3000 between the
-    footing's P1s (corners, steps, AJs and max 3000 centres - engaged piers have no P1 of their own,
-    office practice). Corner piers stay."""
+    bored piers on a perimeter footing next to an engaged pier. An engaged pier needs no P1 of its
+    own but may sit on one (office practice): a P1 right under it stays; a P1 within about 900 mm
+    of it is moved under it (lined up with the bearer) while the footing's P1s stay within 3000,
+    or removed when one is already under it and the spacing allows. Corner piers stay."""
     w, h = page.rect.width, page.rect.height
 
     def P_(e):
@@ -2691,7 +2692,8 @@ def _piers_to_engaged(sheet: MarkupSheet, page: pymupdf.Page, title: str) -> lis
             return t * (L2 ** 0.5)
         return None
 
-    drop = set()
+    drop, moved = set(), 0
+    under = mm_to_pt(200, scale) if scale else 5.0
     for k, e in enumerate(sheet.elements):
         if e.kind != "pier" or _prefix(e.tag) != "P":
             continue
@@ -2703,24 +2705,40 @@ def _piers_to_engaged(sheet: MarkupSheet, page: pymupdf.Page, title: str) -> lis
             if t is None:
                 continue
             here = [on_line(q, a, b) for q in eps]
-            here = [x for x in here if x is not None]
-            if not here or min(abs(x - t) for x in here) > near:
+            here = [(x, q) for x, q in zip(here, eps) if x is not None]
+            if not here:
                 break
-            # supports left along this footing without it: its ends, the engaged piers and the
-            # other bored piers still standing
+            x_ep, q_ep = min(here, key=lambda xq: abs(xq[0] - t))
+            if abs(x_ep - t) <= under or abs(x_ep - t) > near:
+                break  # under its engaged pier already, or clear of them
+            # the footing's own P1s still standing (engaged piers are not P1s)
             others = [on_line(P_(o), a, b) for j, o in enumerate(sheet.elements)
                       if j != k and j not in drop and o.kind == "pier" and _prefix(o.tag) == "P"]
-            stops = sorted([0.0, abs(b - a)] + [x for x in others if x is not None])
-            lo = max([s for s in stops if s <= t], default=0.0)
-            hi = min([s for s in stops if s >= t], default=abs(b - a))
+            others = [x for x in others if x is not None]
+            stops = sorted([0.0, abs(b - a)] + others)
+            if any(abs(x - x_ep) <= under for x in others):
+                # a P1 already under that engaged pier: this one goes if the spacing allows
+                lo = max([s for s in stops if s <= t], default=0.0)
+                hi = min([s for s in stops if s >= t], default=abs(b - a))
+                if hi - lo <= gap_max:
+                    drop.add(k)
+                break
+            lo = max([s for s in stops if s <= x_ep], default=0.0)
+            hi = min([s for s in stops if s >= x_ep], default=abs(b - a))
             if hi - lo <= gap_max:
-                drop.add(k)
+                put = Point(x=q_ep.x / w, y=q_ep.y / h)
+                sheet.elements[k] = e.model_copy(update={"start": put, "end": put})
+                moved += 1
             break
-    if not drop:
-        return out_dup
-    sheet.elements = [e for k, e in enumerate(sheet.elements) if k not in drop]
-    return out_dup + [f"{title}: {len(drop)} bored pier(s) beside engaged piers removed - the footing's P1s stay "
-            "at corners and max 3000 centres"]
+    if drop:
+        sheet.elements = [e for k, e in enumerate(sheet.elements) if k not in drop]
+    out = list(out_dup)
+    if moved:
+        out.append(f"{title}: {moved} bored pier(s) beside engaged piers moved under them, in line with the bearers")
+    if drop:
+        out.append(f"{title}: {len(drop)} bored pier(s) beside engaged piers removed - one is already under the "
+                   "engaged pier and the footing's P1s stay within 3000")
+    return out
 
 
 def _floor_bearers_vs_footings(sheet: MarkupSheet, page: pymupdf.Page, idx: int, footings, title: str) -> list[str]:

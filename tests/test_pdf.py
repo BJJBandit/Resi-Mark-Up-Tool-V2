@@ -387,13 +387,16 @@ def test_bored_pier_beside_an_engaged_pier_is_removed_corners_kept():
     pg = pymupdf.open().new_page(width=1190, height=842)
     els = [_el("member", "SF1", 100, 200, 500, 200), _el("member", "SF1", 500, 200, 500, 400)]
     els += [_el("pier", "EP1", x, 200) for x in (200, 260, 320)]  # bearer ends about 1.8 m apart
-    # Engaged piers have no P1 of their own (office practice): a P1 beside one goes only while the
-    # footing's own P1s stay within 3000 (no scale: 85 pt) - 205 goes (150-230), 300 stays (230-380).
-    els += [_el("pier", "P1", x, 200) for x in (100, 150, 205, 230, 300, 380, 450, 500)]
+    # An engaged pier needs no P1 of its own but may sit on one (office practice), no scale: 5 pt
+    # "under", 25 pt "beside", 85 pt max P1 spacing. 203 stays under EP 200; 220 goes (one already
+    # under 200); 250 moves under EP 260 and 280 then goes; 330 stays beside EP 320 (moving it would
+    # leave 140 pt between P1s); 140 / 400 / 460 are clear of the engaged piers.
+    els += [_el("pier", "P1", x, 200) for x in (100, 140, 203, 220, 250, 280, 330, 400, 460, 500)]
     s = _sheet(els)
     out = P._piers_to_engaged(s, pg, "FOOTINGS")
     left = sorted(round(e.start.x * 1190) for e in s.elements if e.tag == "P1")
-    assert left == [100, 150, 230, 300, 380, 450, 500] and out
+    assert left == [100, 140, 203, 260, 330, 400, 460, 500]
+    assert any("moved under" in o for o in out) and any("removed" in o for o in out)
 
 
 def test_timber_lintel_beside_a_steel_one_in_the_next_leaf_is_dropped():

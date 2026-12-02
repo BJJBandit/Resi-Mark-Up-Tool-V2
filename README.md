@@ -416,8 +416,9 @@ hold even if Claude slips:
   dashed footing band. Engaged piers (EP) are small filled red rectangles on that line (350 x 230
   to scale, long side along the wall), drawn as the engineers draw them: at bearer ends and under
   columns on the wall above only. The rest (max 1800 centres, each side of every opening) is the
-  typical base-wall note, and engaged piers have no bored pier of their own - P1s go at corners,
-  steps, AJs and max 3000 centres (a P1 callout saying 1800 is put back to 3000). An engaged pier
+  typical base-wall note. Engaged piers need no bored pier of their own but may sit on one - P1s
+  go at corners, steps, AJs and max 3000 centres (a P1 callout saying 1800 is put back to 3000),
+  and a P1 within 900 mm of an engaged pier is moved under it while that spacing holds. An engaged pier
   within 900 mm of another on the same wall (`ENGAGED_PIER_MERGE_MM`) is merged into it, keeping
   the bearer-end one. Never on a strip footing described (schedule, callout or note naming it) as
   under a brick veneer, skirt / infill or non-loadbearing masonry - the wall line is still drawn.

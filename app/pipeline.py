@@ -796,8 +796,10 @@ def on_slab_edge(a, b, boxes, tol: float = 0.012) -> bool:
 
 def engaged_piers(sheet: MarkupSheet, title: str, aspect: float = 1.414) -> list[str]:
     """Office practice: a bearer ending on a brick base wall (strip footing SF) bears on an
-    engaged pier bonded into the wall (no bored pier of its own - office practice). Each such bearer end gets an EP1
-    (an existing pier there is re-tagged), and EP1 goes in the schedule. Returns warnings."""
+    engaged pier bonded into the wall. Each such bearer end gets an EP1, and EP1 goes in the
+    schedule. An engaged pier needs no bored pier of its own but may sit on one: a footing P1
+    already at the bearer end stays under the new EP1; any other pier there is re-tagged EP1.
+    Returns warnings."""
     # Strip footings under a veneer, skirt or other non-loadbearing masonry carry no bearers: no
     # engaged piers there.
     skirt = non_bearing_footings(sheet)
@@ -834,11 +836,12 @@ def engaged_piers(sheet: MarkupSheet, title: str, aspect: float = 1.414) -> list
                 continue
             at = best[1]
             near = [e for e in sheet.elements + new_els if e.kind == "pier" and dist(e.start, at) <= tol]
-            if near:
+            if any(re.match(r"EP\d*$", e.tag.strip().upper()) for e in near):
+                continue
+            if near and not any(re.match(r"P\d+$", e.tag.strip().upper()) for e in near):
                 for e in near:
-                    if e.tag.strip().upper() != "EP1":
-                        e.tag = "EP1"
-                        retagged += 1
+                    e.tag = "EP1"
+                    retagged += 1
                 continue
             new_els.append(Element(kind="pier", tag="EP1", start=at, end=at, text=""))
             added += 1
