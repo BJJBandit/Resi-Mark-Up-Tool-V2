@@ -672,3 +672,38 @@ def test_ncc_525_articulation_joints_corner_distance_per_elevation():
     assert "min 470" in OC.articulation_joints(s, pg, 100, "A", site="M", geo=geo, cavity=True)[0]
     # without the line work: the old row-wide spacing check (no corners)
     assert "further apart" in OC.articulation_joints(s, pg, 100, "A", site="M")[0]
+
+
+def test_ncc_525_articulation_joints_internal_corner():
+    """AS 4773.1 Cl 13.3(f) at internal corners / steps: a full-height line in the wall face where
+    the coursing stops. A downpipe (two lines ~100 apart, no coursing between) is not a corner."""
+    import pymupdf
+    from app import office_checks as OC
+    from app.snap import Geometry
+
+    def page():
+        pg = pymupdf.open().new_page(width=1190, height=842)  # 1:100 - 1 pt = 35.3 mm
+        pg.draw_line((105, 300), (495, 300))  # eaves
+        for x in (110, 300, 490):  # outer corners and a step in the wall face, full height
+            pg.draw_line((x, 300), (x, 371))
+        for x in (380, 383):  # downpipe
+            pg.draw_line((x, 295), (x, 371))
+        for y in range(305, 371, 6):  # coursing, stopping at the step and either side of the downpipe
+            for a, b in ((110, 300), (300, 380), (383, 490)):
+                pg.draw_line((a, y), (b, y))
+        return pg
+
+    pg = page()
+    geo = Geometry(pg)
+    assert [round(c) for c in OC._inner_corners(geo, 110, 490, [("AJ", 200, 300, 371)], 72 / 25.4 / 100)] == [300]
+    # AJ2 141 mm from the step (min 230)
+    s = _sheet([_el("member", t, x, 300, x, 371) for t, x in (("AJ1", 140), ("AJ2", 296), ("AJ3", 450))])
+    out = OC.articulation_joints(s, pg, 100, "A", site="M", geo=geo)
+    assert len(out) == 1 and "AJ2 141 mm from the internal corner" in out[0] and "AJ3" not in out[0]
+    # a joint right at the step (change of height, Cl 13.3(b)) is fine
+    s = _sheet([_el("member", t, x, 300, x, 371) for t, x in (("AJ1", 140), ("AJ2", 300), ("AJ3", 450))])
+    assert OC.articulation_joints(s, pg, 100, "A", site="M", geo=geo) == []
+    # no joint within 4.5 m of the step
+    s = _sheet([_el("member", t, x, 300, x, 371) for t, x in (("AJ1", 135), ("AJ3", 465))])
+    out = OC.articulation_joints(s, pg, 100, "A", site="H2", geo=geo)
+    assert any("no joint within 4.5 m of the internal corner" in o for o in out)
