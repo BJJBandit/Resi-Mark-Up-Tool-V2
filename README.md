@@ -432,7 +432,9 @@ hold even if Claude slips:
   articulation joints to AS 4773.1 Cl 13.3 / Table 13.1: none needed on class A / S, by the engineer
   on E / P, otherwise none drawn, spacing along an elevation over the table value for the site
   class, finish (face or rendered / painted), height and joint width (max 5000 across openings
-  over 900 x 900), or a joint over a garage door opening.
+  over 900 x 900), a joint over a garage door opening, or the first / last joint on an elevation
+  more than 4500 from its outer corner or closer than 230 (veneer) / 470 (cavity). Elevations
+  drawn side by side are measured separately, each wall's ends read from its brick coursing.
 - **Masonry walls read from the elevations**: the drawing review lists every new wall shown in
   masonry on the elevations / sections and their material tags (e.g. 'MA - reclaimed red brick')
   in `masonry_walls`, even when most of the building is clad. The wall sheet then names them and
