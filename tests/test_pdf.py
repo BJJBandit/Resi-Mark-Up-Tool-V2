@@ -646,3 +646,29 @@ def test_ncc_522_veneer_height():
     assert OC.veneer_height(s, pg, 100, "A", "2.4 m ceilings", 2) == []
     assert "3 storey" in OC.veneer_height(s, pg, 100, "A", "2.4 m", 3)[0]
     assert "stated wall height" in OC.veneer_height(s, pg, 100, "A", "9.0 m to the parapet", 2)[0]
+
+
+def test_ncc_525_articulation_joints_corner_distance_per_elevation():
+    """AS 4773.1 Cl 13.3(f): joints within 4500 of each corner, not closer than 230 (veneer). Two
+    elevations side by side (K Cotton: north beside east) are measured separately, and corners are
+    the full-height wall lines, not the eaves beyond them."""
+    import pymupdf
+    from app import office_checks as OC
+    from app.snap import Geometry
+    pg = pymupdf.open().new_page(width=1190, height=842)
+    for x0, x1 in ((100, 300), (400, 700)):  # 1:100 - 1 pt = 35.3 mm
+        pg.draw_line((x0 - 5, 300), (x1 + 5, 300))  # eaves, overhanging the walls
+        pg.draw_line((x0 - 10, 371), (x1 + 10, 371))  # ground line
+        for x in (x0 + 10, x1 - 10):  # outer wall corners, full height
+            pg.draw_line((x, 300), (x, 371))
+        for y in range(310, 371, 10):  # brick coursing
+            pg.draw_line((x0 + 10, y), (x1 - 10, y))
+    geo = Geometry(pg)
+    # AJ1 141 mm from the west corner (too close); AJ2 fine; AJ3 5.3 m from the corner (too far); AJ4 fine
+    s = _sheet([_el("member", t, x, 300, x, 371) for t, x in (("AJ1", 114), ("AJ2", 250), ("AJ3", 560), ("AJ4", 650))])
+    out = OC.articulation_joints(s, pg, 100, "A", site="M", geo=geo)
+    assert len(out) == 1, out  # no spacing warning across the gap between the two elevations
+    assert "AJ1 141 mm" in out[0] and "AJ3 5.3 m" in out[0] and "AJ2" not in out[0] and "AJ4" not in out[0]
+    assert "min 470" in OC.articulation_joints(s, pg, 100, "A", site="M", geo=geo, cavity=True)[0]
+    # without the line work: the old row-wide spacing check (no corners)
+    assert "further apart" in OC.articulation_joints(s, pg, 100, "A", site="M")[0]
