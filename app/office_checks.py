@@ -430,6 +430,47 @@ def _split_elevations(row, geo, per_mm: float, bridge_mm: float = 2500.0):
     return out + ([(None, None, left)] if left else [])
 
 
+def _inner_corners(geo, x0: float, x1: float, js, per_mm: float, openings=None) -> list[float]:
+    """Internal corners / steps in the wall face on an elevation (a setback, a return, a change of
+    height): vertical lines inside the masonry extent running from near the top of the masonry most
+    of the way down, where the coursing stops. Window / door jambs (the openings' sides), a
+    downpipe (two lines 50 - 150 apart with no coursing between) and the masonry's outer ends are
+    left out. Returns x positions (page pt)."""
+    if geo is None or x0 is None:
+        return []
+    top = sorted(j[2] for j in js)[len(js) // 2]
+    length = sorted(j[3] - j[2] for j in js)[len(js) // 2]
+    tol = max(3.0, 0.12 * length)
+    edge = 300 * per_mm  # clear of the outer ends
+    bot = sorted(j[3] for j in js)[len(js) // 2]
+    cands = [sg.c for sg in geo.v if x0 + edge < sg.c < x1 - edge
+             and sg.a <= top + tol and sg.b >= bot - tol]  # top of the masonry down to the ground
+    hs = [sg for sg in geo.h if top - 1 <= sg.c <= top + length + 1 and sg.b - sg.a >= 1.5]
+
+    def stops(x):  # coursing lines ending at x (either side)
+        return len({round(sg.c) for sg in hs if abs(sg.a - x) <= 1.5 or abs(sg.b - x) <= 1.5})
+
+    def coursed(a, b):  # coursing running across between a and b
+        return len({round(sg.c) for sg in hs if sg.a <= a + 0.3 and sg.b >= b - 0.3})
+
+    jambs = [x for r in (openings or []) if r.y1 > top and r.y0 < top + length for x in (r.x0, r.x1)]
+    near = 250 * per_mm  # an opening's frame / reveal lines
+    cands = sorted(x for x in cands if stops(x) >= 3 and not any(abs(x - j) <= near for j in jambs))
+    groups: list[list[float]] = []
+    for x in cands:
+        if groups and x - groups[-1][-1] <= 200 * per_mm:
+            groups[-1].append(x)
+        else:
+            groups.append([x])
+    out = []
+    for g in groups:
+        a, b = g[0], g[-1]
+        if 50 * per_mm <= b - a <= 150 * per_mm and coursed(a, b) < 3:
+            continue  # a downpipe
+        out.append((a + b) / 2)
+    return out
+
+
 def articulation_joints(sheet: MarkupSheet, page: pymupdf.Page, scale: int | None, title: str,
                         openings: list | None = None, site: str = "", rendered: bool = False,
                         geo=None, cavity: bool = False) -> list[str]:
@@ -438,7 +479,8 @@ def articulation_joints(sheet: MarkupSheet, page: pymupdf.Page, scale: int | Non
     classes M, H1, H2 (not A / S); spacing along each elevation within the table value for the site
     class, finish, wall height and joint width, and within 5000 where the wall has openings more than
     900 x 900; no joint above a garage door opening; the first and last joint on each elevation
-    within 4500 of its outer corners but not closer than 230 (veneer) / 470 (cavity) - Cl 13.3(f).
+    within 4500 of its outer corners, and a joint within 4500 of every internal corner / step in the
+    wall face, none closer than 230 (veneer) / 470 (cavity) - Cl 13.3(f).
     With the elevation's line work (geo), elevations side by side are measured separately and
     their corners found from the extent of the coursing."""
     site = site_class(sheet.classification, site)
@@ -489,11 +531,21 @@ def articulation_joints(sheet: MarkupSheet, page: pymupdf.Page, scale: int | Non
                     corner.append(f"{tag} {d / 1000:.1f} m from the corner (max {AJ_CORNER_MAX_MM / 1000:.1f} m)")
                 elif d < lo_mm * 0.9:
                     corner.append(f"{tag} {d:.0f} mm from the corner (min {lo_mm:.0f})")
+            # internal corners / steps in the wall face (Cl 13.3(f) applies to all corners)
+            for c in _inner_corners(geo, x0, x1, row, per_mm, band):
+                tag, x, _, _ = min(row, key=lambda j: abs(j[1] - c))
+                d = abs(x - c) / per_mm
+                at = f"internal corner / step {abs(c - x0) / per_mm / 1000:.1f} m from the elevation's left end"
+                if d > AJ_CORNER_MAX_MM * 1.05:
+                    corner.append(f"no joint within {AJ_CORNER_MAX_MM / 1000:.1f} m of the {at} (nearest {tag} "
+                                  f"{d / 1000:.1f} m)")
+                elif 20 < d < lo_mm * 0.9:  # a joint right at a step is at the change of height, Cl 13.3(b)
+                    corner.append(f"{tag} {d:.0f} mm from the {at} (min {lo_mm:.0f})")
     if over:
         out.append(f"{title}: articulation joints further apart than AS 4773.1 Table 13.1 allows for class {site} "
                    f"({'rendered / painted' if rendered else 'face'} masonry): {', '.join(over[:6])} - NCC 5.2.5")
     if corner:
-        out.append(f"{title}: articulation joints vs the outer wall corners on the elevations - {'; '.join(corner[:6])} "
+        out.append(f"{title}: articulation joints vs the wall corners on the elevations - {'; '.join(corner[:6])} "
                    f"(AS 4773.1 Cl 13.3(f): within {AJ_CORNER_MAX_MM:.0f} of every corner, not closer than {lo_mm:.0f} "
                    f"for {'cavity' if cavity else 'veneer'} walls; NCC 5.2.5) - corners read from the coursing on the "
                    "elevation: a deck or stair drawn against the wall can stretch it, check")
