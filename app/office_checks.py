@@ -323,7 +323,9 @@ AJ_TABLE_13_1 = {
     "H1": ((5.5, 5.0), (3.9, 3.5), (5.5, 5.0)),
     "H2": ((5.0, 4.5), (3.5, 3.2), (5.0, 4.5)),
 }
-AJ_OPENING_MAX_MM = 5000.0  # Cl 13.3(c): openings more than 900 x 900 - joints at max 5000 centres
+AJ_NCC_MAX_MM = 6000.0  # NCC 5.6.8(2)(a): walls without openings over 900 x 900 - max 6 m centres
+AJ_OPENING_MAX_MM = 5000.0  # 5.6.8(2)(b) / AS 4773.1 Cl 13.3(c): openings over 900 x 900 - max 5 m centres ...
+AJ_OPENING_REACH_MM = 1200.0  # ... and not more than 1.2 m from the openings (NCC 5.6.8(2)(b))
 VENEER_MAX_MM = 8500.0  # NCC 5.2.2
 _SITE_CLASS = re.compile(r"(?:CLASS(?:IFICATION)?|SITE)\s*[:\-]?\s*(A|S|M|H1|H2|E|P)(?:-D)?\b", re.I)
 
@@ -366,8 +368,8 @@ def _elevation_rows(joints):
     return rows
 
 
-AJ_CORNER_MAX_MM = 4500.0  # Cl 13.3(f): a joint within 4500 of every corner ...
-AJ_CORNER_MIN_MM = {False: 230.0, True: 470.0}  # ... but not closer than 230 (veneer) / 470 (cavity walls)
+AJ_CORNER_MAX_MM = 4500.0  # NCC 5.6.8(2)(a): a joint within 4.5 m of all corners ...
+AJ_CORNER_MIN_MM = 470.0  # ... but not closer than 470 mm (AS 4773.1 Cl 13.3(f) allows 230 for veneer)
 
 
 def _masonry_runs(geo, top: float, bot: float, bridge_pt: float, min_pt: float = 17.0, courses: int = 5):
@@ -474,64 +476,75 @@ def _inner_corners(geo, x0: float, x1: float, js, per_mm: float, openings=None) 
 def articulation_joints(sheet: MarkupSheet, page: pymupdf.Page, scale: int | None, title: str,
                         openings: list | None = None, site: str = "", rendered: bool = False,
                         geo=None, cavity: bool = False) -> list[str]:
-    """NCC 2022 Housing Provisions 5.2.5 (vertical articulation joints, to 5.6.8), checked against
-    AS 4773.1:2015 Cl 13.3 and Table 13.1 on the articulation sheet: joints are needed on site
-    classes M, H1, H2 (not A / S); spacing along each elevation within the table value for the site
-    class, finish, wall height and joint width, and within 5000 where the wall has openings more than
-    900 x 900; no joint above a garage door opening; the first and last joint on each elevation
-    within 4500 of its outer corners, and a joint within 4500 of every internal corner / step in the
-    wall face, none closer than 230 (veneer) / 470 (cavity) - Cl 13.3(f).
-    With the elevation's line work (geo), elevations side by side are measured separately and
-    their corners found from the extent of the coursing."""
+    """NCC 2022 Housing Provisions 5.2.5 -> 5.6.8 (vertical articulation joints) on the articulation
+    sheet: joints in masonry walls on every site class except A and S (5.6.8(1)); at max 6 m centres
+    in walls without openings over 900 x 900 (5.6.8(2)(a)), max 5 m and not more than 1.2 m from the
+    openings where there are (2)(b); within 4.5 m of every corner but not closer than 470 (2)(a) -
+    outer corners and internal corners / steps (a joint right at a step is at the change of height,
+    (2)(c)); width min 10 mm, filled with flexible sealant on a backer rod / compressible filler (2), (4).
+    AS 4773.1:2015 Table 13.1 (tighter for H1 / H2, rendered or tall walls) and Cl 13.3 (no joint
+    over a garage door) are named as well. With the elevation's line work (geo), elevations side by
+    side are measured separately and their corners found from the extent of the coursing."""
     site = site_class(sheet.classification, site)
     w, h = page.rect.width, page.rect.height
     joints = _joints(sheet, w, h)
     if site in ("A", "S"):
         return []
-    if site in ("E", "P"):
-        return [f"{title}: site class {site} is outside AS 4773.1 Table 13.1 - articulation joint spacing by the "
-                "engineer (NCC 5.2.5)"]
-    if site not in AJ_TABLE_13_1:
-        return []
     if not joints:
-        return [f"{title}: no articulation joints drawn on a class {site} site - NCC 5.2.5 / AS 4773.1 Cl 13.3 needs "
-                "them in unreinforced masonry"]
+        if not site:
+            return []
+        return [f"{title}: no articulation joints drawn on a class {site} site - NCC 5.6.8(1) (via 5.2.5) needs them "
+                "in masonry walls on every site class except A and S"]
+    out = []
+    aj_texts = [x.text for x in sheet.schedule if _prefix(x.tag) in ("AJ", "CJ")] + \
+        [e.text or "" for e in sheet.elements if e.kind == "callout" and re.search(r"\bAJ\b|ARTICULATION", e.text or "", re.I)]
+    widths = [float(v) for t in aj_texts for v in re.findall(r"(\d+(?:\.\d+)?)\s*(?:MM\s*)?(?:WIDE|WIDTH)", t, re.I)]
+    if widths and min(widths) < 10:
+        out.append(f"{title}: articulation joints {min(widths):.0f} mm wide - NCC 5.6.8(2) needs min 10 mm")
+    if aj_texts and not any(re.search(r"SEALANT", t, re.I) for t in aj_texts):
+        out.append(f"{title}: the articulation joint schedule / callout doesn't name the sealant - NCC 5.6.8(4): flexible "
+                   "sealant supported by a backer rod or compressible foam / polystyrene filler")
     if not scale:
-        return []
+        return out
     per_mm = 72 / 25.4 / scale
-    texts = " ".join([s.text for s in sheet.schedule] + [e.text or "" for e in sheet.elements])
+    texts = " ".join([x.text for x in sheet.schedule] + [e.text or "" for e in sheet.elements])
     wide = bool(re.search(r"\b15\s*(?:MM)?\s*(?:WIDE|JOINT)", texts, re.I))
-    out, over, garage, corner = [], [], [], []
+    over, as_over, far, garage, corner = [], [], [], [], []
     rows = [g for row in _elevation_rows(joints) for g in _split_elevations(row, geo, per_mm)]
-    lo_mm = AJ_CORNER_MIN_MM[bool(cavity)]
+    lo_mm = AJ_CORNER_MIN_MM
     for x0, x1, row in rows:
         tall = max(j[3] - j[2] for j in row) / per_mm > 4000
         col = (2 if wide else 1) if tall else 0
-        limit = AJ_TABLE_13_1[site][col][1 if rendered else 0] * 1000
+        as_limit = AJ_TABLE_13_1[site][col][1 if rendered else 0] * 1000 if site in AJ_TABLE_13_1 else None
         top, bot = min(j[2] for j in row), max(j[3] for j in row)
         band = [r for r in (openings or []) if r.y0 < bot + 3 and r.y1 > top]
+        big = [r for r in band if r.width / per_mm > 900 and r.height / per_mm > 900
+               and (x0 is None or (x0 - 2 <= (r.x0 + r.x1) / 2 <= x1 + 2))]
         xs = sorted(j[1] for j in row)
         for a, b in zip(xs, xs[1:]):
             gap = (b - a) / per_mm
-            between = [r for r in band if r.x1 > a and r.x0 < b
-                       and r.width / per_mm > 900 and r.height / per_mm > 900]
-            cap = min(limit, AJ_OPENING_MAX_MM) if between else limit
+            cap = AJ_OPENING_MAX_MM if big else AJ_NCC_MAX_MM
             if gap > cap * 1.05:
-                over.append(f"{gap / 1000:.1f} m (max {cap / 1000:.1f} m)")
+                over.append(f"{gap / 1000:.1f} m (max {cap / 1000:.0f} m{' - openings over 900 x 900' if big else ''})")
+            elif as_limit and gap > min(cap, as_limit) * 1.05:
+                as_over.append(f"{gap / 1000:.1f} m (max {min(cap, as_limit) / 1000:.1f} m)")
+        if big:
+            for tag, x, _, _ in row:
+                d = min(0.0 if r.x0 <= x <= r.x1 else min(abs(x - r.x0), abs(x - r.x1)) for r in big) / per_mm
+                if d > AJ_OPENING_REACH_MM * 1.05:
+                    far.append(f"{tag} {d / 1000:.1f} m")
         for tag, x, y0, y1 in row:
             for r in band:
                 if r.x0 + 1 < x < r.x1 - 1 and r.width / per_mm >= 2100 and y1 <= r.y0 + 2:
                     garage.append(tag)
-        ends = (x0, x1) if x0 is not None else None
-        if ends:
+        if x0 is not None:
             first, last = min(row, key=lambda j: j[1]), max(row, key=lambda j: j[1])
-            for (tag, x, _, _), c in ((first, ends[0]), (last, ends[1])):
+            for (tag, x, _, _), c in ((first, x0), (last, x1)):
                 d = abs(x - c) / per_mm
                 if d > AJ_CORNER_MAX_MM * 1.05:
                     corner.append(f"{tag} {d / 1000:.1f} m from the corner (max {AJ_CORNER_MAX_MM / 1000:.1f} m)")
                 elif d < lo_mm * 0.9:
                     corner.append(f"{tag} {d:.0f} mm from the corner (min {lo_mm:.0f})")
-            # internal corners / steps in the wall face (Cl 13.3(f) applies to all corners)
             for c in _inner_corners(geo, x0, x1, row, per_mm, band):
                 tag, x, _, _ = min(row, key=lambda j: abs(j[1] - c))
                 d = abs(x - c) / per_mm
@@ -539,19 +552,28 @@ def articulation_joints(sheet: MarkupSheet, page: pymupdf.Page, scale: int | Non
                 if d > AJ_CORNER_MAX_MM * 1.05:
                     corner.append(f"no joint within {AJ_CORNER_MAX_MM / 1000:.1f} m of the {at} (nearest {tag} "
                                   f"{d / 1000:.1f} m)")
-                elif 20 < d < lo_mm * 0.9:  # a joint right at a step is at the change of height, Cl 13.3(b)
+                elif 20 < d < lo_mm * 0.9:  # a joint right at a step is at the change of height, 5.6.8(2)(c)
                     corner.append(f"{tag} {d:.0f} mm from the {at} (min {lo_mm:.0f})")
     if over:
-        out.append(f"{title}: articulation joints further apart than AS 4773.1 Table 13.1 allows for class {site} "
-                   f"({'rendered / painted' if rendered else 'face'} masonry): {', '.join(over[:6])} - NCC 5.2.5")
+        out.append(f"{title}: articulation joints further apart than NCC 5.6.8(2) allows: {', '.join(over[:6])}")
+    if as_over:
+        out.append(f"{title}: articulation joints within the NCC but further apart than AS 4773.1 Table 13.1 for class "
+                   f"{site} ({'rendered / painted' if rendered else 'face'} masonry): {', '.join(as_over[:6])} - only "
+                   "where the masonry is designed to AS 4773.1")
+    if far:
+        out.append(f"{title}: articulation joints in walls with openings over 900 x 900 more than "
+                   f"{AJ_OPENING_REACH_MM / 1000:.1f} m from the openings: {', '.join(far[:6])} (NCC 5.6.8(2)(b))")
     if corner:
         out.append(f"{title}: articulation joints vs the wall corners on the elevations - {'; '.join(corner[:6])} "
-                   f"(AS 4773.1 Cl 13.3(f): within {AJ_CORNER_MAX_MM:.0f} of every corner, not closer than {lo_mm:.0f} "
-                   f"for {'cavity' if cavity else 'veneer'} walls; NCC 5.2.5) - corners read from the coursing on the "
-                   "elevation: a deck or stair drawn against the wall can stretch it, check")
+                   f"(NCC 5.6.8(2)(a): within {AJ_CORNER_MAX_MM:.0f} of all corners but not closer than {lo_mm:.0f}) - "
+                   "corners read from the coursing on the elevation: a deck or stair drawn against the wall can "
+                   "stretch it, check")
     if garage:
         out.append(f"{title}: articulation joint(s) {', '.join(sorted(set(garage)))} above a door opening 2.1 m or wider "
-                   "(a garage door?) - not allowed over a garage door (AS 4773.1 Cl 13.3, NCC 5.2.5): move to the side of the opening")
+                   "(a garage door?) - not over a garage door (AS 4773.1 Cl 13.3): move to the side of the opening")
+    if site in ("E", "P"):
+        out.append(f"{title}: class {site} site - NCC 5.6.8 spacing applied; AS 4773.1 Table 13.1 doesn't cover it "
+                   "(engineer to confirm)")
     return out
 
 

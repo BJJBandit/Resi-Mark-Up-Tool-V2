@@ -429,13 +429,14 @@ hold even if Claude slips:
   a masonry opening longer than the office lintel schedule's 3300 (by the engineer). On the
   articulation sheet: 5.2.2 - masonry veneer over 8.5 m high (the tallest joint, which runs the
   full height of the masonry, or the stated wall height; 3+ storeys flagged to check); and 5.2.5 -
-  articulation joints to AS 4773.1 Cl 13.3 / Table 13.1: none needed on class A / S, by the engineer
-  on E / P, otherwise none drawn, spacing along an elevation over the table value for the site
-  class, finish (face or rendered / painted), height and joint width (max 5000 across openings
-  over 900 x 900), a joint over a garage door opening, or the first / last joint on an elevation
-  more than 4500 from its outer corner or closer than 230 (veneer) / 470 (cavity), and the same at
-  every internal corner / step in the wall face (a full-height line where the coursing stops - not
-  an opening's jamb or a downpipe; a joint right at a step is at the change of height and fine).
+  articulation joints to NCC 5.6.8: none needed on class A / S; otherwise flagged when none are
+  drawn, spacing along an elevation over 6 m (5 m where the wall has openings over 900 x 900), a
+  joint more than 1.2 m from those openings, the first / last joint more than 4.5 m from its outer
+  corner or closer than 470, the same at every internal corner / step in the wall face (a
+  full-height line where the coursing stops - not an opening's jamb or a downpipe; a joint right at
+  a step is at the change of height and fine), joints under 10 mm wide or no sealant named, and a
+  joint over a garage door (AS 4773.1 Cl 13.3). AS 4773.1 Table 13.1 spacing (tighter on H1 / H2,
+  rendered or tall walls) is named separately, for masonry designed to AS 4773.1.
   Elevations drawn side by side are measured separately, each wall's ends read from its coursing.
 - **Masonry walls read from the elevations**: the drawing review lists every new wall shown in
   masonry on the elevations / sections and their material tags (e.g. 'MA - reclaimed red brick')

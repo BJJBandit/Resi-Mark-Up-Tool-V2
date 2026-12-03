@@ -605,7 +605,7 @@ def test_ncc_523_steel_lintels_in_masonry():
     assert OC.masonry_lintels(s, pg, 100, "W", masonry=False) == []
 
 
-def test_ncc_525_articulation_joints_to_as4773_table_13_1():
+def test_ncc_525_articulation_joints_to_ncc_568_and_as4773():
     import pymupdf
     from app import office_checks as OC
     pg = pymupdf.open().new_page(width=1190, height=842)
@@ -616,17 +616,25 @@ def test_ncc_525_articulation_joints_to_as4773_table_13_1():
     assert OC.articulation_joints(s, pg, 100, "A") == []  # M face finish: 6.0 m
     out = OC.articulation_joints(s, pg, 100, "A", rendered=True)  # M rendered: 5.5 m - still ok
     assert out == []
-    s.classification = "AS2870 SITE CLASSIFICATION: H2"  # 5.0 m face
+    s.classification = "AS2870 SITE CLASSIFICATION: H2"  # NCC 6 m ok; AS 4773.1 Table 13.1 5.0 m face
     out = OC.articulation_joints(s, pg, 100, "A")
-    assert len(out) == 1 and "5.3 m (max 5.0 m)" in out[0] and "H2" in out[0]
+    assert len(out) == 1 and "within the NCC" in out[0] and "5.3 m (max 5.0 m)" in out[0] and "H2" in out[0]
     s.classification = "SITE CLASS: S"
     assert OC.articulation_joints(s, pg, 100, "A") == []
     s.classification = ""
-    assert "engineer" in OC.articulation_joints(s, pg, 100, "A", site="P (AS 2870)")[0]
-    # class M with a 1200 x 1200 opening between AJ1 and AJ2 (5.3 m): Cl 13.3(c) max 5000
+    out = OC.articulation_joints(s, pg, 100, "A", site="P (AS 2870)")  # NCC 5.6.8 still applies on P
+    assert len(out) == 1 and "NCC 5.6.8 spacing applied" in out[0]
+    # a 1200 x 1200 opening between AJ1 and AJ2 (5.3 m): NCC 5.6.8(2)(b) max 5 m, joints within 1.2 m
+    # of the openings - AJ1 1.8 m, AJ2 2.3 m and AJ3 5.2 m away
     win = pymupdf.Rect(150, 310, 184, 344)
     out = OC.articulation_joints(s, pg, 100, "A", openings=[win], site="M")
-    assert len(out) == 1 and "max 5.0 m" in out[0]
+    assert len(out) == 2 and "5.3 m (max 5 m" in out[0] and "AJ1 1.8 m" in out[1] and "5.6.8(2)(b)" in out[1]
+    # joint width and sealant (5.6.8(2), (4))
+    s3 = _sheet(els, [("AJ", "8 WIDE ARTICULATION JOINT, POLYURETHANE FILLER")])
+    out = OC.articulation_joints(s3, pg, 100, "A", site="M")
+    assert any("8 mm wide" in o for o in out) and any("sealant" in o for o in out)
+    s3 = _sheet(els, [("AJ", "10 WIDE ARTICULATION JOINT, FLEXIBLE SEALANT ON BACKER ROD")])
+    assert OC.articulation_joints(s3, pg, 100, "A", site="M") == []
     # a joint over a 4.8 m garage door opening
     door = pymupdf.Rect(300, 330, 436, 371)
     s2 = _sheet([_el("member", "AJ1", 350, 300, 350, 330)])
