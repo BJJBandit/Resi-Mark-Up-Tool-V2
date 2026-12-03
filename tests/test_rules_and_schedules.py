@@ -801,13 +801,13 @@ def test_engaged_piers_at_bearer_ends_on_base_walls():
 
     els = [m("SF1", 0.2, 0.2, 0.6, 0.2), m("SF1", 0.6, 0.2, 0.6, 0.5), m("SF1", 0.6, 0.5, 0.2, 0.5), m("SF1", 0.2, 0.5, 0.2, 0.2),
            m("B1", 0.205, 0.3, 0.595, 0.3), m("B1", 0.205, 0.4, 0.595, 0.4),
-           m("P1", 0.2, 0.4, 0.2, 0.4, "pier"),  # existing pier at one bearer end -> re-tagged
+           m("P1", 0.2, 0.4, 0.2, 0.4, "pier"),  # footing P1 at one bearer end -> the EP1 sits on it
            m("P1", 0.4, 0.3, 0.4, 0.3, "pier")]  # mid-span pier stays P1
     s = sheet(els, [ScheduleItem(tag="P1", text="450 DIA BORED PIER"), ScheduleItem(tag="B1", text="2/240x45 F7 TP")])
     w = engaged_piers(s, "F")
     eps = [e for e in s.elements if e.tag == "EP1"]
-    assert len(eps) == 4 and "3 added, 1 pier(s) re-tagged" in w[0]
-    assert any(e.tag == "P1" for e in s.elements) and any(x.tag == "EP1" for x in s.schedule)
+    assert len(eps) == 4 and "4 added, 0 pier(s) re-tagged" in w[0]
+    assert sum(e.tag == "P1" for e in s.elements) == 2 and any(x.tag == "EP1" for x in s.schedule)
     assert all(abs(e.start.x - 0.2) < 1e-6 or abs(e.start.x - 0.6) < 1e-6 for e in eps)  # on the wall line
 
 
@@ -952,13 +952,10 @@ def test_masonry_wall_line_and_engaged_piers():
             P._draw_element(page, e, m)
     subjects = [a.info.get("subject") for a in page.annots()]
     assert subjects.count("Masonry Wall") == 4 and subjects.count("Engaged Pier") == 1
-    added = P._engaged_piers_along_walls(page, s, m)
-    # walls ~94 pt long on the sheet = 4700 mm: 2 extra piers each (<= 1800 mm gaps), 1 each side of EP1 on the 4th
-    assert added == 3 * 2 + 2
-    eps = [a.rect for a in page.annots() if a.info.get("subject") == "Engaged Pier"]
-    xs = sorted({round((r.x0 + r.x1) / 2) for r in eps if abs((r.y0 + r.y1) / 2 - eps[0].y0) < 50})
-    assert all(b - a <= 1800 * m.mm_pt + 1 for a, b in zip(xs, xs[1:]))
-    assert any("ENGAGED PIERS" in n for n in s.notes)
+    # Office practice: the engaged piers along the wall are the typical note, not drawn one by one.
+    assert P._engaged_piers_along_walls(page, s, m) == 0
+    assert [a.info.get("subject") for a in page.annots()].count("Engaged Pier") == 1
+    assert any("ENGAGED PIERS AT MAX 1800" in n for n in s.notes)
 
 
 def test_no_engaged_piers_under_veneer():
@@ -981,11 +978,12 @@ def test_no_engaged_piers_under_veneer():
     pm = P.PlanMap(page, Box(x1=0, y1=0, x2=1, y2=1))
     pm.mm_pt = 0.02
     pm.masonry_lines = [(pymupdf.Point(100, 100), pymupdf.Point(400, 100), "SF1")]
-    assert P._engaged_piers_along_walls(page, s, pm) == 0
+    assert P._engaged_piers_along_walls(page, s, pm) == 0 and not any("1800" in n for n in s.notes)
     # a brick base wall still gets them
     s.notes, s.elements = [], [m("SF2", 0.6, 0.2, 0.6, 0.5)]
     pm.masonry_lines = [(pymupdf.Point(100, 100), pymupdf.Point(400, 100), "SF2")]
-    assert P._engaged_piers_along_walls(page, s, pm) > 0
+    P._engaged_piers_along_walls(page, s, pm)
+    assert any("ENGAGED PIERS AT MAX 1800" in n for n in s.notes)
 
 
 def test_perimeter_base_wall_warning():

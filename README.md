@@ -414,9 +414,13 @@ hold even if Claude slips:
   (SF - under brick / block base walls) and any edge / internal beam whose schedule or callout
   mentions brick / block / masonry carries a solid red wall line (3.25 pt) down the middle of its
   dashed footing band. Engaged piers (EP) are small filled red rectangles on that line (350 x 230
-  to scale, long side along the wall) over a dashed bored pier, and brick base walls get engaged
-  piers at max 1800 centres along their length (`ENGAGED_PIER_SPACING_MM`) as well as at bearer
-  ends, with a note. Never on a strip footing described (schedule, callout or note naming it) as
+  to scale, long side along the wall), drawn as the engineers draw them: at bearer ends and under
+  columns on the wall above only. The rest (max 1800 centres, each side of every opening) is the
+  typical base-wall note. Engaged piers need no bored pier of their own but may sit on one - P1s
+  go at corners, steps, AJs and max 3000 centres (a P1 callout saying 1800 is put back to 3000),
+  and a P1 within 900 mm of an engaged pier is moved under it while that spacing holds. An engaged pier
+  within 900 mm of another on the same wall (`ENGAGED_PIER_MERGE_MM`) is merged into it, keeping
+  the bearer-end one. Never on a strip footing described (schedule, callout or note naming it) as
   under a brick veneer, skirt / infill or non-loadbearing masonry - the wall line is still drawn.
 - **Masonry walls read from the elevations**: the drawing review lists every new wall shown in
   masonry on the elevations / sections and their material tags (e.g. 'MA - reclaimed red brick')
