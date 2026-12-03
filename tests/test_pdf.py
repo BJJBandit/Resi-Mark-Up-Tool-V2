@@ -715,3 +715,21 @@ def test_ncc_525_articulation_joints_internal_corner():
     s = _sheet([_el("member", t, x, 300, x, 371) for t, x in (("AJ1", 135), ("AJ3", 465))])
     out = OC.articulation_joints(s, pg, 100, "A", site="H2", geo=geo)
     assert any("no joint within 4.5 m of the internal corner" in o for o in out)
+
+
+def test_ncc_552_masonry_piers_carrying_the_roof():
+    import pymupdf
+    from app import office_checks as OC
+    pg = pymupdf.open().new_page(width=1190, height=842)
+    s = _sheet([_el("column", "BP3", 100, 100), _el("column", "BP3", 200, 100), _el("column", "BP3", 260, 100),
+                _el("pier", "BP1", 100, 300), _el("pier", "BP1", 300, 300)],
+               [("BP3", "230x230 BRICK PIER SUPPORTING VERANDAH BEAM 2/190x45 F7, 3000 HIGH, 100 BEARING"),
+                ("BP1", "230x230 BRICK PIER TO MAX 1500 HIGH ON P1 450 DIA BORED PIER")])  # subfloor - 5.5.6, not 5.5.2
+    out = OC.roof_piers(s, pg, 100, "R")  # 1:100: 100 pt = 3.5 m between the first two
+    assert len(out) == 2 and out[0].startswith("R: BP3")
+    assert "230x230 (min 290x290)" in out[0] and "3.0 m high" in out[0] and "100 bearing" in out[0]
+    assert "190x45" not in out[0] and "BP1" not in " ".join(out)
+    assert "3.5 m apart" in out[1]
+    ok = _sheet([_el("column", "BP3", 100, 100), _el("column", "BP3", 180, 100)],
+                [("BP3", "350x350 BRICK PIER TO CARPORT ROOF BEAM, MAX 2400 HIGH, 150 MIN BEARING")])
+    assert OC.roof_piers(ok, pg, 100, "R") == []

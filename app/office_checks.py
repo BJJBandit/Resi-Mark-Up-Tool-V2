@@ -605,3 +605,74 @@ def veneer_height(sheet: MarkupSheet, page: pymupdf.Page, scale: int | None, tit
         out.append(f"{title}: {storeys} storey building in masonry - check the veneer is within the "
                    f"{VENEER_MAX_MM / 1000:.1f} m of NCC 5.2.2 above the finished ground")
     return out
+
+
+# NCC 2022 Housing Provisions 5.5.2: isolated masonry piers supporting carports, verandahs, porches and
+# similar roof structures, or vehicle access door openings, forming part of the main roof or attached
+# to the house - min 290 x 290 section, max 2.7 m high, max 3 m centres, min 150 bearing.
+ROOF_PIER_MIN_MM, ROOF_PIER_MAX_H_MM, ROOF_PIER_MAX_CTRS_MM, ROOF_PIER_BEARING_MM = 290.0, 2700.0, 3000.0, 150.0
+_ROOF_LOAD = re.compile(r"ROOF|VERANDAH|CARPORT|PORCH|PATIO|PORTICO|GARAGE\s+DOOR|ROLLER\s+DOOR|VEHICLE", re.I)
+_MASONRY_PIER = re.compile(r"(BRICK|BLOCK|MASONRY|STONE)\w*\s+(?:\w+\s+){0,3}?(PIER|PILLAR|COLUMN)", re.I)
+_SECTION = re.compile(r"(\d{3})\s*[xX]\s*(\d{3})(?!\s*[xX]\s*\d)")
+_PIER_HEIGHT = re.compile(r"(\d+(?:\.\d+)?)\s*(M|MM)?\s*(?:HIGH|TALL)|HEIGHT\s*(?:OF\s*)?(\d+(?:\.\d+)?)\s*(M|MM)?", re.I)
+_CTRS = re.compile(r"(\d{3,4})\s*(?:MM\s*)?(?:CTRS|CENTRES|CRS)", re.I)
+_BEARING = re.compile(r"(\d{2,3})\s*(?:MM\s*)?(?:MIN(?:IMUM)?\s*)?BEARING|BEARING\s*(?:OF\s*|MIN(?:IMUM)?\s*)?(\d{2,3})", re.I)
+
+
+def _mm(v: str, unit: str | None) -> float:
+    x = float(v)
+    return x * 1000 if (unit or "").upper() == "M" or (not unit and x < 20) else x
+
+
+def roof_piers(sheet: MarkupSheet, page: pymupdf.Page, scale: int | None, title: str) -> list[str]:
+    """NCC 5.5.2 on any sheet: a brick / block pier described (schedule, callout or element text) as
+    carrying a roof, verandah, carport, porch or garage door opening is checked for its section
+    (min 290 x 290), stated height (max 2.7 m), stated centres (max 3 m) and stated bearing (min 150);
+    and those drawn (pier / column tags with such a description) for their spacing along a line."""
+    spec = {s.tag.strip().upper(): s.text for s in sheet.schedule}
+    texts = [(s.tag.strip().upper(), s.text) for s in sheet.schedule] + \
+        [(e.tag.strip().upper(), e.text or "") for e in sheet.elements if e.text]
+    bad: dict[str, list[str]] = {}
+    tags = set()
+    for tag, text in texts:
+        for sent in re.split(r"(?<=\.)\s+|;|\n", text or ""):
+            if not (_MASONRY_PIER.search(sent) and _ROOF_LOAD.search(sent)):
+                continue
+            if tag:
+                tags.add(tag)
+            name = tag or (sent.strip()[:40] + "...")
+            found = bad.setdefault(name, [])
+            for m in _SECTION.finditer(sent):  # the pier's own size: next to the word pier / column
+                a, b = m.groups()
+                after, before = sent[m.end():m.end() + 40], sent[max(0, m.start() - 20):m.start()]
+                if not (re.match(r"[^\d]*?\b(PIER|PILLAR|COLUMN)", after, re.I)
+                        or re.search(r"(PIER|PILLAR|COLUMN)\W*$", before, re.I)):
+                    continue
+                if min(float(a), float(b)) < ROOF_PIER_MIN_MM:
+                    found.append(f"{a}x{b} (min {ROOF_PIER_MIN_MM:.0f}x{ROOF_PIER_MIN_MM:.0f})")
+            for v, u, v2, u2 in _PIER_HEIGHT.findall(sent):
+                hmm = _mm(v or v2, u or u2)
+                if hmm > ROOF_PIER_MAX_H_MM:
+                    found.append(f"{hmm / 1000:.1f} m high (max {ROOF_PIER_MAX_H_MM / 1000:.1f} m)")
+            for v in _CTRS.findall(sent):
+                if float(v) > ROOF_PIER_MAX_CTRS_MM:
+                    found.append(f"at {v} centres (max {ROOF_PIER_MAX_CTRS_MM:.0f})")
+            for v, v2 in _BEARING.findall(sent):
+                if float(v or v2) < ROOF_PIER_BEARING_MM:
+                    found.append(f"{v or v2} bearing (min {ROOF_PIER_BEARING_MM:.0f})")
+    out = [f"{title}: {name} - masonry pier carrying a roof / verandah / carport / garage door opening: "
+           f"{', '.join(dict.fromkeys(f))} - NCC 5.5.2" for name, f in bad.items() if f]
+    if scale and tags:
+        w, h = page.rect.width, page.rect.height
+        per_mm = 72 / 25.4 / scale
+        pts = [pymupdf.Point(e.start.x * w, e.start.y * h) for e in sheet.elements
+               if e.kind in ("pier", "column") and e.tag.strip().upper() in tags]
+        worst = 0.0
+        for i, p in enumerate(pts):  # nearest neighbour in line (same x or y) - the next pier along
+            near = [abs(q - p) for j, q in enumerate(pts) if j != i and (abs(q.x - p.x) <= 4 or abs(q.y - p.y) <= 4)]
+            if near:
+                worst = max(worst, min(near) / per_mm)
+        if worst > ROOF_PIER_MAX_CTRS_MM * 1.05:
+            out.append(f"{title}: masonry piers carrying the roof ({', '.join(sorted(tags))}) drawn up to "
+                       f"{worst / 1000:.1f} m apart - NCC 5.5.2 max {ROOF_PIER_MAX_CTRS_MM / 1000:.0f} m centres")
+    return out

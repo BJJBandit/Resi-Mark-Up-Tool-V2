@@ -437,6 +437,9 @@ hold even if Claude slips:
   a step is at the change of height and fine), joints under 10 mm wide or no sealant named, and a
   joint over a garage door (AS 4773.1 Cl 13.3). AS 4773.1 Table 13.1 spacing (tighter on H1 / H2,
   rendered or tall walls) is named separately, for masonry designed to AS 4773.1.
+  On every sheet, 5.5.2 - a brick / block pier described as carrying a roof, verandah, carport,
+  porch or garage door opening smaller than 290 x 290, stated over 2.7 m high, at more than 3 m
+  centres (stated, or as drawn along a line) or with less than 150 bearing.
   Elevations drawn side by side are measured separately, each wall's ends read from its coursing.
 - **Masonry walls read from the elevations**: the drawing review lists every new wall shown in
   masonry on the elevations / sections and their material tags (e.g. 'MA - reclaimed red brick')
