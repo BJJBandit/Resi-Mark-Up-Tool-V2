@@ -452,13 +452,26 @@ hold even if Claude slips:
   E, P or -D sites (outside the Housing Provisions, 4.2.2 - AS 2870 by the engineer); external
   slabs with less than 40 cover (4.2.11(5)). On the wall sheet, flat bar lintels longer than Table
   5.6.7a (75x8 to 700, 100x10 to 900).
+- **AS 4773.1 and NCC Volume Two checks** (warnings): footings outside the Housing Provisions
+  (Vol Two H1D4(2) - a slab over 18 m long or wide or with more than one re-entrant corner, more
+  than two storeys, walls over 8 m); masonry above wind class N3 (H1D5 - AS 4773.1 / AS 3700, and
+  roof tie-down rods to the footing for unreinforced masonry, AS 4773.1 Cl 6.6); AS 4773.1 Cl 1.2.2
+  limits (roof pitch over 35 degrees, storey over 3.0 m, 3+ storeys); masonry lintels against
+  Table 12.2 by load type (tiled / sheet roof), the office 100x75x8 / 150x100x10 UA named as not in
+  the table (by calculation), and lintels under girder trusses / strutting beams; expansion joints
+  in clay walls 12 m or longer (max 8 m, Cl 13.5) and contraction joints in block walls (max 7 m,
+  Cl 13.4) on every site class, wall lengths read from the coursing on the elevations; isolated
+  brick piers without perimeter base walls (Cl 14.6); parapets / chimneys (Cl 14.9).
 - **NCC standard notes**, added once where the sheet has the item (not where a note already covers
   it): slab vapour barrier (4.2.8); tiles over 16 m2 of slab (4.2.19, where the floor is tiled);
   slab recesses / set-downs (4.2.22); internal strip footings (4.2.15, with the class M 6 m
   spacing where footings are 700 deep or more); stump embedment (4.2.13); subfloor ventilation
   (6.2.1, enclosed suspended timber floors); and on a masonry job's wall sheet, steel lintels
-  (5.6.7 - bearing, courses over, long leg vertical, overhang, corrosion protection) and wall ties
-  (5.6.5).
+  (5.6.7 - bearing, courses over, long leg vertical, overhang, corrosion protection; AS 4773.1
+  Cl 12.2 packing) and wall ties (5.6.5, with the AS 4773.1 Table 7.1 / 8.3 tie duty worked out
+  for the job's wind class and wall height), AS 4773.1 durability by exposure (Table 4.1) and
+  AS 4773.2, damp-proof course heights (Cl 14.8.2) and, for single-leaf walls, the weather-resistant
+  coating (Cl 14.8.1).
 - **Masonry walls read from the elevations**: the drawing review lists every new wall shown in
   masonry on the elevations / sections and their material tags (e.g. 'MA - reclaimed red brick')
   in `masonry_walls`, even when most of the building is clad. The wall sheet then names them and

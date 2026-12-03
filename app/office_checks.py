@@ -346,7 +346,7 @@ def _joints(sheet: MarkupSheet, w: float, h: float) -> list[tuple[str, float, fl
     """Articulation / control joints on the elevations: (tag, x, top, bottom) in page pt."""
     out = []
     for e in sheet.elements:
-        if e.kind == "member" and _prefix(e.tag) in ("AJ", "CJ"):
+        if e.kind == "member" and _prefix(e.tag) in ("AJ", "CJ", "EJ"):
             x = (e.start.x + e.end.x) / 2 * w
             y0, y1 = sorted((e.start.y * h, e.end.y * h))
             out.append((e.tag.strip().upper(), x, y0, y1))
@@ -496,7 +496,7 @@ def articulation_joints(sheet: MarkupSheet, page: pymupdf.Page, scale: int | Non
         return [f"{title}: no articulation joints drawn on a class {site} site - NCC 5.6.8(1) (via 5.2.5) needs them "
                 "in masonry walls on every site class except A and S"]
     out = []
-    aj_texts = [x.text for x in sheet.schedule if _prefix(x.tag) in ("AJ", "CJ")] + \
+    aj_texts = [x.text for x in sheet.schedule if _prefix(x.tag) in ("AJ", "CJ", "EJ")] + \
         [e.text or "" for e in sheet.elements if e.kind == "callout" and re.search(r"\bAJ\b|ARTICULATION", e.text or "", re.I)]
     widths = [float(v) for t in aj_texts for v in re.findall(r"(\d+(?:\.\d+)?)\s*(?:MM\s*)?(?:WIDE|WIDTH)", t, re.I)]
     if widths and min(widths) < 10:
@@ -824,3 +824,275 @@ def flat_bar_lintels(sheet: MarkupSheet, page: pymupdf.Page, scale: int | None, 
     return [f"{title}: {t} {fl} over about {s:.0f} mm - NCC 2022 Housing Provisions Table 5.6.7a allows flat bar "
             f"{'to ' + format(lim, '.0f') if lim else 'of 75x8 / 100x10 only'} (75x8 to 700, 100x10 to 900); use the "
             "size from the masonry lintel schedule" for t, (fl, s, lim) in sorted(long_.items())]
+
+
+# ---------------------------------------------------------------------------
+# AS 4773.1:2015 (masonry in small buildings) and NCC 2022 Volume Two H1D4 / H1D5 scope
+
+def wind_rank(wind: str) -> tuple[str, int]:
+    """('N', 3) from 'N3' / 'WIND CLASS C2' ...; ('', 0) if none named."""
+    m = re.search(r"\b([NC])([1-6])\b", (wind or "").upper())
+    return (m.group(1), int(m.group(2))) if m else ("", 0)
+
+
+def masonry_material(*texts: str) -> str:
+    """'concrete' for concrete block / calcium silicate masonry, 'clay' for brick, '' otherwise."""
+    t = " ".join(x or "" for x in texts).upper()
+    if re.search(r"\bBLOCK|CONCRETE\s+MASONRY|CALCIUM\s+SILICATE|BESSER|\bCMU\b", t):
+        return "concrete"
+    if re.search(r"BRICK|MASONRY|VENEER|CLAY", t):
+        return "clay"
+    return ""
+
+
+EXPANSION_WALL_MM = 12000.0  # AS 4773.1 Cl 13.5: clay masonry walls of continuous length 12 m or more ...
+EXPANSION_MAX_MM = {10: 8000.0, 15: 12000.0}  # ... joints at max 8 m (10 mm joints) / 12 m (15 mm), Table 13.3
+CONTRACTION_MAX_MM = 7000.0  # Cl 13.4 / Table 13.2: external concrete / calcium silicate masonry ...
+CONTRACTION_OPENING_MM = 5000.0  # ... 5 m with openings more than 900 high
+MOVEMENT_CORNER_MM = 4500.0  # within 4.5 m of all corners (Cl 13.4(g), 13.5(e))
+
+
+def _opening_bands(openings):
+    """Elevation rows from the openings alone (vertical overlap), as (top, bottom)."""
+    bands: list[list[float]] = []
+    for r in sorted(openings or [], key=lambda r: r.y0):
+        for b in bands:
+            if min(b[1], r.y1) - max(b[0], r.y0) > 0:
+                b[0], b[1] = min(b[0], r.y0), max(b[1], r.y1)
+                break
+        else:
+            bands.append([r.y0, r.y1])
+    return [tuple(b) for b in bands]
+
+
+def movement_joints(sheet: MarkupSheet, page: pymupdf.Page, scale: int | None, title: str,
+                    openings: list | None = None, geo=None, material: str = "", site: str = "") -> list[str]:
+    """AS 4773.1 Cl 13.4 / 13.5 on the articulation sheet, on every site class (articulation joints,
+    Cl 13.3, are only needed off class A / S): clay brick walls 12 m or longer need expansion joints
+    at max 8 m centres (12 m for 15 mm joints); concrete block / calcium silicate walls need
+    contraction joints at max 7 m (5 m with openings over 900 high); both within 4.5 m of the
+    corners. Any drawn AJ / CJ / EJ counts. Wall lengths are read from the coursing on the
+    elevations (rows found from the joints, or from the openings where none are drawn). On M / H
+    sites the articulation check's tighter spacing already governs where joints are drawn."""
+    if not scale or geo is None or material not in ("clay", "concrete"):
+        return []
+    site = site_class(sheet.classification, site)
+    per_mm = 72 / 25.4 / scale
+    w, h = page.rect.width, page.rect.height
+    joints = _joints(sheet, w, h)
+    if joints and site not in ("A", "S", ""):
+        return []  # articulation_joints (6 m / 5 m) governs
+    texts = " ".join([x.text for x in sheet.schedule] + [e.text or "" for e in sheet.elements])
+    wide = bool(re.search(r"\b15\s*(?:MM)?\s*(?:WIDE|JOINT)", texts, re.I))
+    bands = [(min(j[2] for j in row), max(j[3] for j in row)) for row in _elevation_rows(joints)]
+    for top, bot in _opening_bands(openings):
+        if not any(min(b, bot) - max(t, top) > 0 for t, b in bands):
+            pad = (bot - top) / 2  # the wall above and below the openings, for its coursing
+            bands.append((top - pad, bot + pad))
+    found = []
+    for top, bot in bands:
+        band_open = [r for r in (openings or []) if r.y0 < bot + 3 and r.y1 > top - 3]
+        for x0, x1 in _masonry_runs(geo, top, bot, 2500 * per_mm, 600 * per_mm):
+            length = (x1 - x0) / per_mm
+            xs = sorted(j[1] for j in joints if x0 - 2 <= j[1] <= x1 + 2 and j[2] < bot + 3 and j[3] > top - 3)
+            if material == "clay":
+                if length < EXPANSION_WALL_MM * 0.97:
+                    continue
+                cap, kind = EXPANSION_MAX_MM[15 if wide else 10], "expansion"
+            else:
+                tall = any(x0 <= (r.x0 + r.x1) / 2 <= x1 and r.height / per_mm > 900 for r in band_open)
+                cap, kind = (CONTRACTION_OPENING_MM if tall else CONTRACTION_MAX_MM), "contraction"
+                if length <= cap * 1.05:
+                    continue
+            gaps = [(b - a) / per_mm for a, b in zip(xs, xs[1:])]
+            ends = [(xs[0] - x0) / per_mm, (x1 - xs[-1]) / per_mm] if xs else []
+            if not xs:
+                found.append(f"a {length / 1000:.1f} m wall with no {kind} joint drawn")
+                continue
+            bad = [f"{g / 1000:.1f} m apart" for g in gaps if g > cap * 1.05] + \
+                [f"{e / 1000:.1f} m from a corner" for e in ends if e > MOVEMENT_CORNER_MM * 1.05]
+            if bad:
+                found.append(f"{length / 1000:.1f} m wall: {', '.join(bad)}")
+    if not found:
+        return []
+    if material == "clay":
+        rule = (f"AS 4773.1 Cl 13.5: clay masonry walls 12 m or longer need expansion joints at max "
+                f"{EXPANSION_MAX_MM[15 if wide else 10] / 1000:.0f} m centres ({'15' if wide else '10'} mm joints) "
+                "and within 4.5 m of the corners")
+    else:
+        rule = ("AS 4773.1 Cl 13.4: concrete / calcium silicate masonry needs contraction joints at max 7 m centres "
+                "(5 m with openings over 900 high) and within 4.5 m of the corners")
+    return [f"{title}: {'; '.join(found[:6])} - {rule}, on every site class (wall lengths read from the coursing "
+            "on the elevations, check)"]
+
+
+def building_limits(title: str, roof_pitch: str = "", storeys: int = 1, wall_height: str = "",
+                    masonry: bool = False) -> list[str]:
+    """AS 4773.1 Cl 1.2.2 (and NCC Vol Two H1D6(7) for structural software): roof pitch max 35
+    degrees, storey height (floor to ceiling) max 3.0 m, top of roof max 8.5 m. Only for masonry."""
+    if not masonry:
+        return []
+    out = []
+    pitch = [float(v) for v in re.findall(r"(\d+(?:\.\d+)?)\s*(?:°|DEG)", roof_pitch or "", re.I)]
+    if pitch and max(pitch) > 35:
+        out.append(f"roof pitch {max(pitch):.0f} degrees (max 35)")
+    hs = [float(v) * (1000 if u.upper() == "M" else 1) for v, u in _HEIGHT_MM.findall(wall_height or "")]
+    hs = [v for v in hs if 1800 <= v <= 12000]
+    if hs and max(hs) > 3000 * 1.02 and storeys <= 1:
+        out.append(f"wall height {max(hs):.0f} (storey height max 3.0 m)")
+    if storeys >= 3:
+        out.append(f"{storeys} storeys (ground to top of roof max 8.5 m)")
+    if not out:
+        return []
+    return [f"{title}: outside AS 4773.1 Cl 1.2.2 building limits - {'; '.join(out)} - masonry to AS 3700 "
+            "(engineer to confirm)"]
+
+
+def housing_provisions_scope(sheet: MarkupSheet, page: pymupdf.Page, scale: int | None, title: str,
+                             site: str = "", storeys: int = 1, wall_height: str = "",
+                             reentrant: int = 0) -> list[str]:
+    """NCC 2022 Volume Two H1D4(2): the Housing Provisions footings (Section 4) only where any slab
+    is not more than 18 m long or wide, has not more than one re-entrant corner, the building has
+    not more than two trafficable floors and walls not more than 8 m high (excluding gables).
+    (Class A / S / M only - site_outside_ncc names the others.)"""
+    cls = _site_full(site)
+    if cls not in ("A", "S", "M", ""):
+        return []
+    out = []
+    if reentrant > 1:
+        out.append(f"slab with {reentrant} re-entrant corners (max 1, H1D4(2)(c))")
+    if scale:
+        per_mm = 72 / 25.4 / scale
+        w, h = page.rect.width, page.rect.height
+        slabs = [e for e in sheet.elements if e.kind == "member" and _prefix(e.tag) == "S"
+                 and not _EXTERNAL_SLAB.search(e.text or "")]
+        spec = {s.tag.strip().upper(): s.text for s in sheet.schedule}
+        slabs = [e for e in slabs if not _EXTERNAL_SLAB.search(spec.get(e.tag.strip().upper(), ""))]
+        if slabs:
+            xs = [v * w for e in slabs for v in (e.start.x, e.end.x)]
+            ys = [v * h for e in slabs for v in (e.start.y, e.end.y)]
+            big = max(max(xs) - min(xs), max(ys) - min(ys)) / per_mm
+            if big > 18000 * 1.02:
+                out.append(f"slab about {big / 1000:.1f} m long (max 18 m, H1D4(2)(b))")
+    if storeys > 2:
+        out.append(f"{storeys} storeys (max two trafficable floors, H1D4(2)(e))")
+    hs = [float(v) * (1000 if u.upper() == "M" else 1) for v, u in _HEIGHT_MM.findall(wall_height or "")]
+    if hs and max(hs) > 8000 * 1.02:
+        out.append(f"wall height {max(hs) / 1000:.1f} m (max 8 m, H1D4(2)(e))")
+    if not out:
+        return []
+    return [f"{title}: outside the NCC Housing Provisions footing rules - {'; '.join(out)} - footings and slab to "
+            "AS 2870 by design (engineer to confirm)"]
+
+
+def masonry_wind_scope(title: str, wind: str, masonry: bool, reinforced: bool = False) -> list[str]:
+    """NCC Vol Two H1D5: the Housing Provisions masonry (Part 5) only to wind class N3; above that
+    the masonry is to AS 4773.1 / AS 3700, and AS 4773.1 Cl 6.6 ties the roof to the footing with
+    tie-down rods through unreinforced masonry."""
+    kind, n = wind_rank(wind)
+    if not masonry or not kind or (kind == "N" and n <= 3):
+        return []
+    out = [f"{title}: wind class {kind}{n} - the NCC Housing Provisions masonry (Part 5) applies to N3 and below "
+           "(Vol Two H1D5): masonry to AS 4773.1 / AS 3700 (engineer to confirm)"]
+    if not reinforced:
+        out.append(f"{title}: wind class {kind}{n} with unreinforced masonry - AS 4773.1 Cl 6.6: the roof tied "
+                   "independently to the footing with tie-down rods")
+    return out
+
+
+# AS 4773.1 Table 12.2: max opening (mm) for common steel lintels by load type - A masonry only up to
+# 600 high, B up to 600 and a tiled roof, C up to 600 and a sheet roof, D timber floor, E masonry over 600.
+LINTEL_TABLE_12_2 = {
+    (90, 90, 6): (3000, 1950, 2200, 2050, 2650), (90, 90, 8): (3200, 2050, 2350, 2200, 2800),
+    (100, 100, 6): (3350, 2100, 2400, 2250, 2900), (100, 100, 8): (3600, 2250, 2550, 2400, 3040),
+    (150, 90, 8): (4200, 3000, 3450, 3150, 3850),
+}
+_ANGLE = re.compile(r"\b(\d{2,3})\s*[xX]\s*(\d{2,3})\s*[xX]\s*(\d{1,2})\s*(EA|UA)\b", re.I)
+_POINT_LOAD = re.compile(r"GIRDER|STRUT|POINT\s+LOAD|CONCENTRATED|HANGING\s+BEAM", re.I)
+
+
+def _table_angle(b1: int, b2: int, t: int):
+    """The Table 12.2 angle for a section: itself, or the listed one with the deepest vertical leg
+    not more than it and the thinnest wall not more than it (a lower bound). (section, exact?)"""
+    if (b1, b2, t) in LINTEL_TABLE_12_2:
+        return (b1, b2, t), True
+    cands = [k for k in LINTEL_TABLE_12_2 if k[0] <= b1 and k[2] <= t]
+    if not cands:
+        return None, False
+    top = max(k[0] for k in cands)
+    return min((k for k in cands if k[0] == top), key=lambda k: (k[2], k[1])), False
+
+
+def masonry_lintels_as4773(sheet: MarkupSheet, page: pymupdf.Page, scale: int | None, title: str,
+                           masonry: bool = False, tiled_roof: bool = False) -> list[str]:
+    """AS 4773.1 Cl 12.2 / Table 12.2 on a masonry job's wall sheet: the office angle lintels
+    (100x75x8 UA, 150x100x10 UA) are not in the table - adequacy by calculation; an angle lintel
+    drawn longer than the table allows for a roof load (type B tiled / C sheet - the nearest listed
+    section where the size isn't in the table); and steel lintels carrying a girder truss / strutting
+    beam point load (outside Table 12.2, Note 2)."""
+    if not masonry:
+        return []
+    spec = {s.tag.strip().upper(): s.text for s in sheet.schedule}
+    w, h = page.rect.width, page.rect.height
+    per_mm = (72 / 25.4 / scale) if scale else None
+    long_, point = [], set()
+    for e in sheet.elements:
+        if e.kind != "member" or _prefix(e.tag) != "L":
+            continue
+        tag = e.tag.strip().upper()
+        text = f"{spec.get(tag, '')} {e.text or ''}"
+        m = _ANGLE.search(text)
+        if not m and not _FLAT.search(text):
+            continue
+        if _POINT_LOAD.search(text):
+            point.add(tag)
+        if not m or not per_mm:
+            continue
+        key, exact = _table_angle(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+        if key is None:
+            continue
+        limit = LINTEL_TABLE_12_2[key][1 if tiled_roof else 2]
+        span = abs(pymupdf.Point(e.end.x * w, e.end.y * h) - pymupdf.Point(e.start.x * w, e.start.y * h)) / per_mm
+        if span > limit * 1.05:
+            ref = "" if exact else f" (as {key[0]}x{key[1]}x{key[2]} {'EA' if key[0] == key[1] else 'UA'}, the nearest listed)"
+            long_.append(f"{tag} {m.group(0).upper()} about {span:.0f} mm - max {limit}{ref}")
+    out = [f"{title}: office masonry lintels 100x75x8 UA and 150x100x10 UA are not in AS 4773.1 Table 12.2 or NCC "
+           "Table 5.6.7a - adequacy by calculation (engineer to confirm); 150x90x8 UA, the nearest listed, reaches "
+           f"{LINTEL_TABLE_12_2[(150, 90, 8)][1 if tiled_roof else 2]} under a {'tiled' if tiled_roof else 'sheet'} roof"]
+    if long_:
+        out.append(f"{title}: masonry lintel(s) longer than AS 4773.1 Table 12.2 allows carrying a "
+                   f"{'tiled' if tiled_roof else 'sheet'} roof (load type {'B' if tiled_roof else 'C'}): "
+                   f"{'; '.join(long_)} - by calculation")
+    if point:
+        out.append(f"{title}: masonry lintel(s) {', '.join(sorted(point))} carry a girder truss / strutting beam point "
+                   "load - outside AS 4773.1 Table 12.2 (Note 2): by calculation")
+    return out
+
+
+def subfloor_piers_as4773(sheet: MarkupSheet, title: str, masonry: bool = False) -> list[str]:
+    """AS 4773.1 Cl 14.6 / 11.4.2: isolated brick subfloor piers are within the Standard only where
+    perimeter masonry bracing walls total at least 3 m on each side of the building - a footing sheet
+    with isolated brick piers (BP) under the enclosed floor but no brick base wall is flagged."""
+    has_bp = any(re.match(r"BP\d", s.tag.strip().upper()) and re.search(r"BRICK|BLOCK|MASONRY", s.text, re.I)
+                 for s in sheet.schedule)
+    if not has_bp:
+        return []
+    texts = " ".join([s.text for s in sheet.schedule] + [e.text or "" for e in sheet.elements] + sheet.notes)
+    if _BASE_WALL.search(texts) or any(re.match(r"EP\d", s.tag.strip().upper()) for s in sheet.schedule):
+        return []
+    return [f"{title}: isolated brick piers with no perimeter brick base wall - AS 4773.1 Cl 14.6 covers isolated "
+            "subfloor piers only where perimeter masonry bracing walls total min 3 m on each side (panels under "
+            "900 not counted, Cl 11.4.2); otherwise NCC 5.5 / by the engineer (subfloor bracing to AS 1684)"]
+
+
+def parapets(sheet: MarkupSheet, title: str, wind: str) -> list[str]:
+    """AS 4773.1 Cl 14.9: unreinforced parapets, chimneys and freestanding walls max 600 high and
+    height / thickness max 3:1, in N1 - N3 only."""
+    texts = " ".join([s.text for s in sheet.schedule] + [e.text or "" for e in sheet.elements]).upper()
+    if not re.search(r"PARAPET|CHIMNEY|FREE.?STANDING\s+(?:BRICK|MASONRY|WALL)|BLADE\s+WALL", texts):
+        return []
+    kind, n = wind_rank(wind)
+    beyond = kind == "C" or n > 3
+    return [f"{title}: masonry parapet / chimney / freestanding wall shown - AS 4773.1 Cl 14.9: unreinforced, max "
+            "600 high and height to thickness max 3:1, in N1 - N3 only"
+            + (f"; wind class {kind}{n} is outside that - by the engineer" if beyond else " (check)")]
