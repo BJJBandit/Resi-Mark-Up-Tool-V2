@@ -372,9 +372,8 @@ AJ_CORNER_MIN_MM = {False: 230.0, True: 470.0}  # ... but not closer than 230 (v
 
 def _masonry_runs(geo, top: float, bot: float, bridge_pt: float, min_pt: float = 17.0, courses: int = 5):
     """Where the masonry is along x between top and bottom: x positions crossed by horizontal line
-    work at `courses` or more different heights (brick / block coursing - a deck balustrade has its
-    rails, deck edge and maybe a stringer, fewer),
-    merged across gaps up to bridge_pt (a door). A single datum, eaves or ground line - which can
+    work at `courses` or more different heights (brick / block coursing; a deck balustrade usually
+    has fewer), merged across gaps up to bridge_pt (a door). A single datum, eaves or ground line - which can
     run from one elevation to the next - is not enough. Returns [[x0, x1]]."""
     by_y: dict[float, list[tuple[float, float]]] = {}
     for sg in geo.h:
@@ -496,7 +495,8 @@ def articulation_joints(sheet: MarkupSheet, page: pymupdf.Page, scale: int | Non
     if corner:
         out.append(f"{title}: articulation joints vs the outer wall corners on the elevations - {'; '.join(corner[:6])} "
                    f"(AS 4773.1 Cl 13.3(f): within {AJ_CORNER_MAX_MM:.0f} of every corner, not closer than {lo_mm:.0f} "
-                   f"for {'cavity' if cavity else 'veneer'} walls; NCC 5.2.5)")
+                   f"for {'cavity' if cavity else 'veneer'} walls; NCC 5.2.5) - corners read from the coursing on the "
+                   "elevation: a deck or stair drawn against the wall can stretch it, check")
     if garage:
         out.append(f"{title}: articulation joint(s) {', '.join(sorted(set(garage)))} above a door opening 2.1 m or wider "
                    "(a garage door?) - not allowed over a garage door (AS 4773.1 Cl 13.3, NCC 5.2.5): move to the side of the opening")
