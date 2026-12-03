@@ -1501,6 +1501,7 @@ class SheetMeta:
     site_class: str = ""
     rendered: bool = False
     wall_height: str = ""
+    cavity: bool = False  # cavity / double brick walls (AS 4773.1 Cl 13.3(f): joints min 470 from corners)
     arete: bool = False  # sheets on the office Arete A3 title block (app/assets/title_block_a3.pdf)
     client: str = ""
     # Title block / structural notes field values typed in the tool (base field name -> value,
@@ -3227,7 +3228,7 @@ def _articulation(src_page: pymupdf.Page, sheet: MarkupSheet, plan_page: pymupdf
     warnings = []
     if meta is not None:  # NCC 5.2.5 (AS 4773.1 Cl 13.3 / Table 13.1) and 5.2.2
         warnings += office_checks.articulation_joints(sheet, src_page, scale, title, openings, meta.site_class,
-                                                      meta.rendered)
+                                                      meta.rendered, geo=geo, cavity=meta.cavity)
         warnings += office_checks.veneer_height(sheet, src_page, scale, title, meta.wall_height, meta.storeys)
     if moved:
         warnings.append(f"{title}: joint(s) ran through a window / door on the elevation and were moved to its "
@@ -3620,7 +3621,8 @@ def _build_markup_pdf(
                      fields=dict(title_fields or {}), storeys=int(getattr(design, "storeys", 1) or 1),
                      site_class=str(getattr(design, "footing_site_class_used", "") or ""),
                      rendered=bool(re.search(r"RENDER|PAINT", str(getattr(design, "external_wall_type", "") or ""), re.I)),
-                     wall_height=str(getattr(design, "wall_height", "") or ""))
+                     wall_height=str(getattr(design, "wall_height", "") or ""),
+                     cavity=bool(re.search(r"CAVITY|DOUBLE\s+BRICK", str(getattr(design, "external_wall_type", "") or ""), re.I)))
     if calc_sheet and getattr(design, "racking", None):
         meta.racking_notes = lambda sheet, aspect: calcs.racking_notes(design, sheet, aspect)
     overflow: list[list[str]] = []  # each sheet's notes block, for the SHEET NOTES pages

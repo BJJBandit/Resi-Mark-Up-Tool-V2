@@ -366,13 +366,82 @@ def _elevation_rows(joints):
     return rows
 
 
+AJ_CORNER_MAX_MM = 4500.0  # Cl 13.3(f): a joint within 4500 of every corner ...
+AJ_CORNER_MIN_MM = {False: 230.0, True: 470.0}  # ... but not closer than 230 (veneer) / 470 (cavity walls)
+
+
+def _masonry_runs(geo, top: float, bot: float, bridge_pt: float, min_pt: float = 17.0, courses: int = 5):
+    """Where the masonry is along x between top and bottom: x positions crossed by horizontal line
+    work at `courses` or more different heights (brick / block coursing - a deck balustrade has its
+    rails, deck edge and maybe a stringer, fewer),
+    merged across gaps up to bridge_pt (a door). A single datum, eaves or ground line - which can
+    run from one elevation to the next - is not enough. Returns [[x0, x1]]."""
+    by_y: dict[float, list[tuple[float, float]]] = {}
+    for sg in geo.h:
+        if top - 1 <= sg.c <= bot + 1 and sg.b - sg.a >= 0.5:
+            by_y.setdefault(round(sg.c * 2) / 2, []).append((sg.a, sg.b))
+    n = int(max((b for v in by_y.values() for _, b in v), default=0)) + 3
+    diff = [0] * (n + 1)
+    for spans in by_y.values():
+        merged: list[list[float]] = []
+        for a, b in sorted(spans):
+            if merged and a <= merged[-1][1] + 1:
+                merged[-1][1] = max(merged[-1][1], b)
+            else:
+                merged.append([a, b])
+        for a, b in merged:
+            diff[max(0, int(a))] += 1
+            diff[min(n, int(b) + 1)] -= 1
+    raw: list[list[float]] = []
+    c = 0
+    for x in range(n):
+        c += diff[x]
+        if c >= courses:
+            if raw and x <= raw[-1][1] + 2:
+                raw[-1][1] = x
+            else:
+                raw.append([x, x])
+    # Short islands (a symbol, a tag, a level marker in the space between two elevations) are not
+    # walls: dropped before the walls are joined across their doors.
+    runs: list[list[float]] = []
+    for a, b in raw:
+        if b - a < min_pt:
+            continue
+        if runs and a <= runs[-1][1] + bridge_pt:
+            runs[-1][1] = b
+        else:
+            runs.append([a, b])
+    return runs
+
+
+def _split_elevations(row, geo, per_mm: float, bridge_mm: float = 2500.0):
+    """The joints of one row of elevations split by elevation (north beside east are separate
+    walls), each with its masonry extent - the outer wall corners, not the eaves beyond them - from
+    the coursing in the line work. Returns [(x0, x1, joints)]; x0 / x1 None where the line work
+    doesn't show the masonry (then no corner check)."""
+    if geo is None:
+        return [(None, None, row)]
+    top, bot = min(j[2] for j in row), max(j[3] for j in row)
+    out = []
+    for x0, x1 in _masonry_runs(geo, top, bot, bridge_mm * per_mm, 600 * per_mm):
+        js = [j for j in row if x0 - 2 <= j[1] <= x1 + 2]
+        if js and x1 - x0 >= 20:
+            out.append((float(x0), float(x1), js))
+    left = [j for j in row if not any(j in g[2] for g in out)]
+    return out + ([(None, None, left)] if left else [])
+
+
 def articulation_joints(sheet: MarkupSheet, page: pymupdf.Page, scale: int | None, title: str,
-                        openings: list | None = None, site: str = "", rendered: bool = False) -> list[str]:
+                        openings: list | None = None, site: str = "", rendered: bool = False,
+                        geo=None, cavity: bool = False) -> list[str]:
     """NCC 2022 Housing Provisions 5.2.5 (vertical articulation joints, to 5.6.8), checked against
     AS 4773.1:2015 Cl 13.3 and Table 13.1 on the articulation sheet: joints are needed on site
     classes M, H1, H2 (not A / S); spacing along each elevation within the table value for the site
     class, finish, wall height and joint width, and within 5000 where the wall has openings more than
-    900 x 900; no joint above a garage door opening."""
+    900 x 900; no joint above a garage door opening; the first and last joint on each elevation
+    within 4500 of its outer corners but not closer than 230 (veneer) / 470 (cavity) - Cl 13.3(f).
+    With the elevation's line work (geo), elevations side by side are measured separately and
+    their corners found from the extent of the coursing."""
     site = site_class(sheet.classification, site)
     w, h = page.rect.width, page.rect.height
     joints = _joints(sheet, w, h)
@@ -391,8 +460,10 @@ def articulation_joints(sheet: MarkupSheet, page: pymupdf.Page, scale: int | Non
     per_mm = 72 / 25.4 / scale
     texts = " ".join([s.text for s in sheet.schedule] + [e.text or "" for e in sheet.elements])
     wide = bool(re.search(r"\b15\s*(?:MM)?\s*(?:WIDE|JOINT)", texts, re.I))
-    out, over, garage = [], [], []
-    for row in _elevation_rows(joints):
+    out, over, garage, corner = [], [], [], []
+    rows = [g for row in _elevation_rows(joints) for g in _split_elevations(row, geo, per_mm)]
+    lo_mm = AJ_CORNER_MIN_MM[bool(cavity)]
+    for x0, x1, row in rows:
         tall = max(j[3] - j[2] for j in row) / per_mm > 4000
         col = (2 if wide else 1) if tall else 0
         limit = AJ_TABLE_13_1[site][col][1 if rendered else 0] * 1000
@@ -410,9 +481,22 @@ def articulation_joints(sheet: MarkupSheet, page: pymupdf.Page, scale: int | Non
             for r in band:
                 if r.x0 + 1 < x < r.x1 - 1 and r.width / per_mm >= 2100 and y1 <= r.y0 + 2:
                     garage.append(tag)
+        ends = (x0, x1) if x0 is not None else None
+        if ends:
+            first, last = min(row, key=lambda j: j[1]), max(row, key=lambda j: j[1])
+            for (tag, x, _, _), c in ((first, ends[0]), (last, ends[1])):
+                d = abs(x - c) / per_mm
+                if d > AJ_CORNER_MAX_MM * 1.05:
+                    corner.append(f"{tag} {d / 1000:.1f} m from the corner (max {AJ_CORNER_MAX_MM / 1000:.1f} m)")
+                elif d < lo_mm * 0.9:
+                    corner.append(f"{tag} {d:.0f} mm from the corner (min {lo_mm:.0f})")
     if over:
         out.append(f"{title}: articulation joints further apart than AS 4773.1 Table 13.1 allows for class {site} "
                    f"({'rendered / painted' if rendered else 'face'} masonry): {', '.join(over[:6])} - NCC 5.2.5")
+    if corner:
+        out.append(f"{title}: articulation joints vs the outer wall corners on the elevations - {'; '.join(corner[:6])} "
+                   f"(AS 4773.1 Cl 13.3(f): within {AJ_CORNER_MAX_MM:.0f} of every corner, not closer than {lo_mm:.0f} "
+                   f"for {'cavity' if cavity else 'veneer'} walls; NCC 5.2.5)")
     if garage:
         out.append(f"{title}: articulation joint(s) {', '.join(sorted(set(garage)))} above a door opening 2.1 m or wider "
                    "(a garage door?) - not allowed over a garage door (AS 4773.1 Cl 13.3, NCC 5.2.5): move to the side of the opening")
