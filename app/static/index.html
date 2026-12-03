@@ -351,14 +351,20 @@ async function loadStored() {
     storedList.innerHTML = docs.length ? docs.map(d => `<li class="ref"><div class="refhead">
       <label class="check usestd">${d.has_pdf ? `<input type="checkbox" data-use="${d.key}">` : ''}
         <span><b>${esc(d.names.join(' / '))}</b> <span class="muted">${d.page_count} pages &middot; ${d.pages_stored} read and stored${d.has_pdf ? '' : ' &middot; upload it once more to keep the PDF so it can be ticked'}</span></span></label>
-      <span><a href="/references/${d.key}.txt" target="_blank">View</a> &middot;
+      <span>${d.has_pdf ? `<label class="check" title="Added to every review without ticking (pages picked from its contents)"><input type="checkbox" data-always="${d.key}" ${d.always ? 'checked' : ''}> Always use</label> &middot; ` : ''}<a href="/references/${d.key}.txt" target="_blank">View</a> &middot;
       <button type="button" class="link" data-key="${d.key}">Forget</button></span></div>
       <label class="stdpages" data-for="${d.key}" hidden>Pages to review <small>blank = picked from the contents &middot; or e.g. 45-60, 72 &middot; or all</small>
         <input type="text" data-stdpages="${d.key}" placeholder="auto (from contents)"></label></li>`).join('')
       : '<li class="muted">None yet - standards you upload are kept here for later reviews.</li>';
   } catch (e) { storedList.innerHTML = `<li class="err">Could not load the stored standards: ${esc(e.message)}</li>`; }
 }
-storedList.addEventListener('change', e => {
+storedList.addEventListener('change', async e => {
+  const a = e.target.dataset && e.target.dataset.always;
+  if (a) {
+    const r = await fetch(`/references/${a}/always?on=${e.target.checked}`, { method: 'PUT' });
+    if (!r.ok) { e.target.checked = !e.target.checked; alert('Could not change "Always use" - try again.'); }
+    return;
+  }
   const k = e.target.dataset && e.target.dataset.use;
   if (k) storedList.querySelector(`[data-for="${k}"]`).hidden = !e.target.checked;
 });

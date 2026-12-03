@@ -291,11 +291,13 @@ material, not a size to copy. Edit the file (one rule per bullet) to change them
 - **Lintel extras:** entry doors / openings up to 1200 L1 90x35; a continuous lintel / ledger
   carrying a carport or verandah L4 190x45; trusses cantilevering over a recessed wall keep the
   normal lintel with "TRUSS MANUFACTURER TO CONFIRM ABILITY FOR TRUSSES TO CANTILEVER".
-- **Masonry lintels** (brick veneer / masonry skin): steel by span - to 900 75x10 FL, 900-1500
+- **Masonry lintels** (brick veneer / masonry skin): steel by span - to 900 100x10 FL (NCC Table 5.6.7a), 900-1500
   100x75x8 UA, 1500-3300 150x100x10 UA - min 150 bearing. On brick veneer / masonry jobs the
   wall framing sheet gets a **MASONRY LINTEL SCHEDULE** section in its schedule box (span /
   steel size and the bearing note).
-- **Slab mesh:** house, paving / porch and carport slabs SL82 top with 30 cover (not SL72).
+- **Slab mesh:** house, paving / porch and carport slabs SL82 top (not SL72); 30 cover for the
+  house slab on its vapour barrier, 40 for external slabs (NCC 4.2.11(5) - a warning names any
+  external slab with less).
 - **Perimeter footing under a slab** (strip footing or edge beam): 450 x min 450, 4/L11TM top and
   bottom - never 3/L11TM bottom only (checked: a warning names any that isn't). Internal beams
   min 400 deep, 3/L11TM bottom. Concrete N25 (checked: anything below N25 is named).
@@ -371,6 +373,9 @@ hold even if Claude slips:
   text) and listed under **Stored standards** on the form; tick one, with its own
   "Pages to review", to use it in a review without uploading it again. Standards stored
   before this feature show without a tick box until they are uploaded once more.
+  **Always use** (a box beside each stored standard, e.g. the NCC Housing Provisions and
+  AS 4773.1) adds it to every review without ticking it, its pages picked from its contents;
+  tick it with its own "Pages to review" to choose the pages for one job.
   **Forget** deletes the PDF and its text.
   The store is on the Render persistent disk (`REF_STORE_DIR`, 1 GB in `render.yaml`);
   `REF_MODE=pdf` turns it off. `REF_EXTRACT_EFFORT` (default `low`) sets the transcription
@@ -441,6 +446,19 @@ hold even if Claude slips:
   porch or garage door opening smaller than 290 x 290, stated over 2.7 m high, at more than 3 m
   centres (stated, or as drawn along a line) or with less than 150 bearing.
   Elevations drawn side by side are measured separately, each wall's ends read from its coursing.
+  On footing sheets, Part 4.2 - strip footings (SF) smaller than Tables 4.2.15a-c for the site
+  class and external wall construction (depth, width and bar area top and bottom - e.g. the office
+  450 x 450 4/L11TM is short of the 500 deep needed under masonry veneer on class M); class H1, H2,
+  E, P or -D sites (outside the Housing Provisions, 4.2.2 - AS 2870 by the engineer); external
+  slabs with less than 40 cover (4.2.11(5)). On the wall sheet, flat bar lintels longer than Table
+  5.6.7a (75x8 to 700, 100x10 to 900).
+- **NCC standard notes**, added once where the sheet has the item (not where a note already covers
+  it): slab vapour barrier (4.2.8); tiles over 16 m2 of slab (4.2.19, where the floor is tiled);
+  slab recesses / set-downs (4.2.22); internal strip footings (4.2.15, with the class M 6 m
+  spacing where footings are 700 deep or more); stump embedment (4.2.13); subfloor ventilation
+  (6.2.1, enclosed suspended timber floors); and on a masonry job's wall sheet, steel lintels
+  (5.6.7 - bearing, courses over, long leg vertical, overhang, corrosion protection) and wall ties
+  (5.6.5).
 - **Masonry walls read from the elevations**: the drawing review lists every new wall shown in
   masonry on the elevations / sections and their material tags (e.g. 'MA - reclaimed red brick')
   in `masonry_walls`, even when most of the building is clad. The wall sheet then names them and

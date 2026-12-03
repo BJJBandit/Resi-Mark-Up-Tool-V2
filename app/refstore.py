@@ -61,8 +61,27 @@ def _save_meta(key: str, name: str, page_count: int) -> None:
     path = _dir(key) / "meta.json"
     with _lock:
         meta = json.loads(path.read_text()) if path.exists() else {}
-        names = sorted(set(meta.get("names", [])) | {name})
-        _write(path, json.dumps({"names": names, "page_count": page_count}))
+        meta["names"] = sorted(set(meta.get("names", [])) | {name})
+        meta["page_count"] = page_count
+        _write(path, json.dumps(meta))  # other settings (e.g. "always") kept
+
+
+def set_always(key: str, on: bool) -> bool:
+    """'Always use': the document is added to every review (pages picked from its contents) without
+    being ticked. Returns False if the document isn't stored."""
+    path = _dir(key) / "meta.json"
+    with _lock:
+        if not path.exists():
+            return False
+        meta = json.loads(path.read_text())
+        meta["always"] = bool(on)
+        _write(path, json.dumps(meta))
+    return True
+
+
+def always_used() -> list[str]:
+    """Keys of the stored documents (with their PDF) marked 'Always use'."""
+    return [d["key"] for d in list_documents() if d.get("always") and d.get("has_pdf")]
 
 
 def stored_page(key: str, page: int) -> str | None:
@@ -160,7 +179,8 @@ def list_documents() -> list[dict]:
             has_pdf = pdf.is_file()
             out.append({"key": d.name, "names": meta.get("names") or ["document.pdf"],
                         "page_count": meta.get("page_count"), "pages_stored": len(pages), "pages": pages,
-                        "has_pdf": has_pdf, "mb": round(pdf.stat().st_size / 1048576, 1) if has_pdf else 0})
+                        "has_pdf": has_pdf, "mb": round(pdf.stat().st_size / 1048576, 1) if has_pdf else 0,
+                        "always": bool(meta.get("always"))})
         except (OSError, ValueError) as e:
             print(f"[refstore] skipped {d.name}: {e}", flush=True)
     return out

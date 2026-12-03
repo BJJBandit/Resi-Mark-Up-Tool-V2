@@ -442,6 +442,18 @@ def stored_reference_text(key: str) -> str:
     return text
 
 
+@app.put("/references/{key}/always")
+def always_use_reference(key: str, on: bool = True) -> dict:
+    """'Always use' a stored standard: it goes into every review without being ticked."""
+    try:
+        ok = refstore.set_always(key, on)
+    except ValueError:
+        ok = False
+    if not ok:
+        raise HTTPException(404, "No stored document with that key.")
+    return {"key": key, "always": on}
+
+
 @app.delete("/references/{key}")
 def delete_stored_reference(key: str) -> dict:
     """Forget a document's extracts (e.g. after finding a transcription error);
@@ -573,6 +585,18 @@ async def create_job(
         if got is None:
             raise HTTPException(400, "A stored standard you ticked is no longer stored - upload it again.")
         sources.append((got[0], got[1], stored_ref_pages[i] if i < len(stored_ref_pages) else ""))
+    # Stored standards marked 'Always use' (e.g. the NCC Housing Provisions): in every review, pages
+    # picked from their contents, unless ticked above with pages of their own.
+    if refstore.enabled():
+        try:
+            for key in refstore.always_used():
+                if key in stored_refs:
+                    continue
+                got = refstore.load_pdf(key)
+                if got is not None:
+                    sources.append((got[0], got[1], ""))
+        except OSError as e:
+            print(f"[refstore] 'always use' standards not read: {e}", flush=True)
     seen: set[str] = set()
     for name, data, spec in sources:
         key = refstore.doc_key(data)

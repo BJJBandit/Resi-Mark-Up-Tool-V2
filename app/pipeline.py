@@ -119,10 +119,91 @@ def _wind_class(job: "JobInput", result: "JobResult") -> str:
     return ""
 
 
-def office_notes(kind: SheetKind, sheet: MarkupSheet, references: list[str] | None = None, wind: str = "") -> None:
+# NCC 2022 Housing Provisions standard notes (office_rules.md), added where the sheet has the item.
+VAPOUR_BARRIER_NOTE = ("VAPOUR BARRIER UNDER THE SLAB: 0.2 mm POLYETHYLENE BRANDED 'AS 2870 CONCRETE UNDERLAY, 0.2 mm "
+                       "MEDIUM IMPACT RESISTANCE', LAPPED 200 AT JOINTS AND TAPED AT ALL PENETRATIONS (NCC 4.2.8).")
+TILED_SLAB_NOTE = ("TILES / BRITTLE FLOOR COVERINGS OVER MORE THAN 16 m2 OF SLAB: SL92 MESH, OR MESH TOP AND BOTTOM, "
+                   "THROUGHOUT THE TILED AREA; OR A BEDDING SYSTEM SUITED TO THE SLAB MOVEMENT; OR LAY THE TILES NOT "
+                   "LESS THAN 3 MONTHS AFTER THE POUR (NCC 4.2.19).")
+RECESS_NOTE = ("RECESSED SLAB AREAS (SET-DOWNS): RECESS UP TO HALF THE SLAB THICKNESS - MESH LAPPED MIN 400 FROM THE "
+               "INSIDE FACE OF THE RECESS; DEEPER - 2 LAYERS OF SL72 BOTTOM MESH WITH THE TOP MESH OVERLAPPING IT MIN "
+               "400 (NCC 4.2.22).")
+INTERNAL_SF_NOTE = ("INTERNAL STRIP FOOTINGS TO BE THE SAME SIZE AND REINFORCEMENT AS THE EXTERNAL FOOTINGS, RUNNING "
+                    "FROM EXTERNAL FOOTING TO EXTERNAL FOOTING (NCC 4.2.15).")
+INTERNAL_SF_M_NOTE = (" CLASS M, FOOTINGS 700 DEEP OR MORE: INTERNAL FOOTINGS AT MAX 6 m CENTRES AND AT RE-ENTRANT "
+                      "CORNERS, CONTINUED TO THE OPPOSITE EXTERNAL FOOTING.")
+STUMP_NOTE = ("STUMPS EMBEDDED IN THE GROUND NOT LESS THAN THE GREATER OF 30% OF THEIR HEIGHT ABOVE GROUND AND "
+              "450 (NCC 4.2.13).")
+SUBFLOOR_VENT_NOTE = ("SUBFLOOR VENTILATION: VENTS IN EXTERNAL AND INTERNAL SUBFLOOR WALLS OF NOT LESS THAN 2000 / 4000 / "
+                      "6000 mm2 PER m OF WALL IN CLIMATE ZONES A / B / C (HALF WITH A GROUND VAPOUR BARRIER), EVENLY "
+                      "SPACED, MAX 600 FROM CORNERS AND ALIGNED THROUGH BOTH LEAVES; MIN 150 CLEARANCE GROUND TO "
+                      "BEARERS (400 WHERE A TERMITE INSPECTION ZONE IS NEEDED) (NCC 6.2.1).")
+LINTEL_NCC_NOTE = ("STEEL LINTELS IN MASONRY (NCC 5.6.7): GRADE 300 MIN; BEARING MIN 100 EACH END FOR SPANS UP TO 1 m, "
+                   "150 OVER (OFFICE 150); LONG LEG VERTICAL; MASONRY TO OVERHANG THE HORIZONTAL LEG BY MAX 25; MIN 3 "
+                   "COURSES AND MAX 3 m OF MASONRY OVER THE OPENING. CORROSION PROTECTION TO TABLE 5.6.7b: R1 / R2 HOT "
+                   "DIP GALVANISED 300 g/m2, R3 600 g/m2, R4 316L STAINLESS STEEL.")
+WALL_TIE_NOTE = ("WALL TIES (NCC 5.6.5): VENEER TIES AT MAX 450 HORIZONTAL x 600 VERTICAL WITH STUDS AT 450, OR 600 x "
+                 "400 WITH STUDS AT 600; CAVITY WALL TIES AT MAX 600 AND SOLID WALL TIES AT MAX 400 CENTRES; WITHIN 300 "
+                 "OF OPENINGS, PANEL EDGES AND EACH SIDE OF ARTICULATION JOINTS AND WITHIN 200 OF THE TOP OF ENGAGED "
+                 "PIERS; TIE DURABILITY BY DISTANCE FROM BREAKING SURF / SALT WATER.")
+
+
+def _has_note(sheet: MarkupSheet, *words: str) -> bool:
+    return any(all(w in n.upper() for w in words) for n in sheet.notes)
+
+
+def ncc_notes(kind: SheetKind, sheet: MarkupSheet, design: DesignAssessment | None) -> None:
+    """NCC 2022 Housing Provisions notes where the sheet has the item: slab vapour barrier (4.2.8),
+    tiles on a slab (4.2.19), slab recesses (4.2.22), internal strip footings (4.2.15), stumps
+    (4.2.13), subfloor ventilation (6.2.1); on a masonry job's wall sheet, steel lintels (5.6.7)
+    and wall ties (5.6.5). Each once, and not where a note already covers it."""
+    from .pdf import _is_masonry
+    from .office_checks import _site_full
+    text = " ".join([s.text for s in sheet.schedule] + [e.text or "" for e in sheet.elements] + sheet.notes).upper()
+    floor = " ".join(str(getattr(design, k, "") or "") for k in ("floor_system", "floor_description", "footing_system")
+                     ).upper() + " " + " ".join(getattr(design, "footing_details", None) or []).upper()
+    if kind in (SheetKind.FOUNDATION, SheetKind.FOOTINGS):
+        slab = any(re.match(r"S\d", s.tag.strip().upper()) and "SLAB" in s.text.upper() for s in sheet.schedule) or \
+            bool(re.search(r"SLAB ON GROUND|RAFT|WAFFLE", floor))
+        if slab:
+            if not _has_note(sheet, "VAPOUR") and not _has_note(sheet, "UNDERLAY"):
+                sheet.notes.append(f"-{VAPOUR_BARRIER_NOTE}")
+            if re.search(r"\bTIL(?:E|ED|ES|ING)\b", floor) and not _has_note(sheet, "4.2.19") and \
+                    not _has_note(sheet, "TILE", "SL92"):
+                sheet.notes.append(f"-{TILED_SLAB_NOTE}")
+            if re.search(r"SET.?DOWN|RECESS", text + " " + floor) and not _has_note(sheet, "4.2.22"):
+                sheet.notes.append(f"-{RECESS_NOTE}")
+        if any(re.match(r"SF\d", s.tag.strip().upper()) and "INTERNAL" in s.text.upper() for s in sheet.schedule) \
+                or re.search(r"INTERNAL\s+STRIP", text):
+            if not _has_note(sheet, "INTERNAL STRIP FOOTINGS"):
+                note = INTERNAL_SF_NOTE
+                deep = [int(d) for d in re.findall(r"(\d{3})\s*(?:MM\s*)?(?:MIN\.?\s*)?DEEP", text)]
+                if _site_full(str(getattr(design, "footing_site_class_used", "") or "")) == "M" and deep and max(deep) >= 700:
+                    note += INTERNAL_SF_M_NOTE
+                sheet.notes.append(f"-{note}")
+        if re.search(r"\bSTUMPS?\b", text) and not _has_note(sheet, "STUMP", "EMBED"):
+            sheet.notes.append(f"-{STUMP_NOTE}")
+        # An enclosed suspended timber floor (decks on piers need no vents): the design says so, or a
+        # base wall with engaged piers is drawn.
+        system = str(getattr(design, "floor_system", "") or "").upper()
+        suspended = re.search(r"SUSPENDED\s+TIMBER|TIMBER", system) or \
+            any(re.match(r"EP\d", s.tag.strip().upper()) for s in sheet.schedule)
+        if suspended and not _has_note(sheet, "VENTILATION") and not _has_note(sheet, "6.2.1"):
+            sheet.notes.append(f"-{SUBFLOOR_VENT_NOTE}")
+    elif kind == SheetKind.WALLS and design is not None and _is_masonry(design):
+        if not _has_note(sheet, "5.6.7"):
+            sheet.notes.append(f"-{LINTEL_NCC_NOTE}")
+        if not _has_note(sheet, "WALL TIE") and not _has_note(sheet, "5.6.5"):
+            sheet.notes.append(f"-{WALL_TIE_NOTE}")
+
+
+def office_notes(kind: SheetKind, sheet: MarkupSheet, references: list[str] | None = None, wind: str = "",
+                 design: DesignAssessment | None = None) -> None:
     """Standing office notes the sheet always carries (office_rules.md), once, whatever Claude
     wrote: footing sheets with piers - 'DOME TOP OF PIERS TO PREVENT PONDING. TYPICAL.'; footing
-    sheets with engaged piers when AS 4773.1 was not supplied - the AS 4773.1 engineer check."""
+    sheets with engaged piers when AS 4773.1 was not supplied - the AS 4773.1 engineer check;
+    the NCC notes (ncc_notes)."""
+    ncc_notes(kind, sheet, design)
     if kind not in (SheetKind.FOUNDATION, SheetKind.FOOTINGS):
         return
     if any(e.kind == "pier" for e in sheet.elements):
@@ -1119,7 +1200,7 @@ def draft_pdf(job: JobInput, result: JobResult) -> tuple[bytes, int]:
     for kind, sheet in sheets.items():
         have = {_norm(n) for n in sheet.notes}
         sheet.notes += [_as_note(n) for n in job.sheet_notes if _norm(n) not in have]
-        office_notes(kind, sheet, result.references, _wind_class(job, result))
+        office_notes(kind, sheet, result.references, _wind_class(job, result), result.design)
         if job.double_ledger:
             double_ledgers(sheet)
         if job.details and kind != SheetKind.ARTICULATION:
@@ -1153,7 +1234,7 @@ def _build(job: JobInput, result: JobResult) -> None:
     for kind, sheet in result.sheets.items():
         have = {_norm(n) for n in sheet.notes}
         sheet.notes += [_as_note(n) for n in job.sheet_notes if _norm(n) not in have]
-        office_notes(kind, sheet, result.references, _wind_class(job, result))
+        office_notes(kind, sheet, result.references, _wind_class(job, result), result.design)
         if job.double_ledger:
             double_ledgers(sheet)
         if job.details and kind != SheetKind.ARTICULATION:

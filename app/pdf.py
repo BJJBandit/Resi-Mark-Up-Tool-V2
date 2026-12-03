@@ -1502,6 +1502,7 @@ class SheetMeta:
     rendered: bool = False
     wall_height: str = ""
     cavity: bool = False  # cavity / double brick walls (AS 4773.1 Cl 13.3(f): joints min 470 from corners)
+    wall_type: str = ""  # NCC 4.2 construction type (office_checks.ncc_wall_type), for the Table 4.2.15 check
     arete: bool = False  # sheets on the office Arete A3 title block (app/assets/title_block_a3.pdf)
     client: str = ""
     # Title block / structural notes field values typed in the tool (base field name -> value,
@@ -1528,8 +1529,9 @@ class SheetMeta:
 
 
 # Office masonry lintel schedule (office_rules.md): steel lintels for the outer brick skin.
-MASONRY_LINTELS = [("UP TO 900", "75x10 FL"), ("900 - 1500", "100x75x8 UA"), ("1500 - 3300", "150x100x10 UA")]
-MASONRY_LINTEL_NOTE = "ALL MASONRY LINTELS TO BEAR MIN 150 INTO BRICKWORK EACH END. OVER 3300 BY ENGINEER."
+MASONRY_LINTELS = [("UP TO 900", "100x10 FL"), ("900 - 1500", "100x75x8 UA"), ("1500 - 3300", "150x100x10 UA")]
+MASONRY_LINTEL_NOTE = ("ALL MASONRY LINTELS TO BEAR MIN 150 INTO BRICKWORK EACH END, LONG LEG VERTICAL, MIN 3 COURSES "
+                       "OVER, MAX 3 m MASONRY OVER (NCC 5.6.7). OVER 3300 BY ENGINEER.")
 
 
 def _is_masonry(design) -> bool:
@@ -3322,6 +3324,10 @@ def _markup_sheet(out, src, meta: SheetMeta, kind: SheetKind, sheet: MarkupSheet
         warnings += office_checks.schedule_practice(sheet, SHEET_TITLES[kind])
         warnings += office_checks.footing_practice(sheet, SHEET_TITLES[kind])
         warnings += office_checks.external_slabs(sheet, SHEET_TITLES[kind])
+        warnings += office_checks.external_slab_cover(sheet, SHEET_TITLES[kind])
+        if kind in (SheetKind.FOUNDATION, SheetKind.FOOTINGS):
+            warnings += office_checks.strip_footings_ncc(sheet, SHEET_TITLES[kind], meta.site_class, meta.wall_type)
+            warnings += office_checks.site_outside_ncc(sheet, SHEET_TITLES[kind], meta.site_class)
         warnings += office_checks.stringers(sheet, SHEET_TITLES[kind])
         warnings += office_checks.base_wall_height(sheet, SHEET_TITLES[kind])
         warnings += office_checks.engaged_pier_width(sheet, SHEET_TITLES[kind])
@@ -3329,6 +3335,7 @@ def _markup_sheet(out, src, meta: SheetMeta, kind: SheetKind, sheet: MarkupSheet
         warnings += office_checks.roof_piers(sheet, src[idx], scale_, SHEET_TITLES[kind])
         if kind == SheetKind.WALLS:
             warnings += office_checks.masonry_lintels(sheet, src[idx], scale_, SHEET_TITLES[kind], meta.masonry)
+            warnings += office_checks.flat_bar_lintels(sheet, src[idx], scale_, SHEET_TITLES[kind])
     except Exception:
         pass
     if kind == SheetKind.WALLS:
@@ -3623,7 +3630,9 @@ def _build_markup_pdf(
                      site_class=str(getattr(design, "footing_site_class_used", "") or ""),
                      rendered=bool(re.search(r"RENDER|PAINT", str(getattr(design, "external_wall_type", "") or ""), re.I)),
                      wall_height=str(getattr(design, "wall_height", "") or ""),
-                     cavity=bool(re.search(r"CAVITY|DOUBLE\s+BRICK", str(getattr(design, "external_wall_type", "") or ""), re.I)))
+                     cavity=bool(re.search(r"CAVITY|DOUBLE\s+BRICK", str(getattr(design, "external_wall_type", "") or ""), re.I)),
+                     wall_type=office_checks.ncc_wall_type(str(getattr(design, "external_wall_type", "") or ""),
+                                                           bool(getattr(design, "articulation_and_control_joints", None))))
     if calc_sheet and getattr(design, "racking", None):
         meta.racking_notes = lambda sheet, aspect: calcs.racking_notes(design, sheet, aspect)
     overflow: list[list[str]] = []  # each sheet's notes block, for the SHEET NOTES pages

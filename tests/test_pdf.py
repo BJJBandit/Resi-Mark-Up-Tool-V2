@@ -733,3 +733,95 @@ def test_ncc_552_masonry_piers_carrying_the_roof():
     ok = _sheet([_el("column", "BP3", 100, 100), _el("column", "BP3", 180, 100)],
                 [("BP3", "350x350 BRICK PIER TO CARPORT ROOF BEAM, MAX 2400 HIGH, 150 MIN BEARING")])
     assert OC.roof_piers(ok, pg, 100, "R") == []
+
+
+def test_ncc_4215_strip_footings_by_site_class_and_wall_type():
+    from app import office_checks as oc
+    assert oc.ncc_wall_type("BRICK VENEER", articulated=True) == "articulated veneer"
+    assert oc.ncc_wall_type("Brick veneer") == "veneer"
+    assert oc.ncc_wall_type("double brick cavity") == "full"
+    assert oc.ncc_wall_type("weatherboard clad timber frame") == "frame"
+    office = _sheet([], [("SF1", "450W X 450 DEEP STRIP FOOTING WITH 4/L11TM TOP AND BOTTOM, 50 COVER")])
+    # Class S veneer (400x300 3-L8TM) and class M articulated veneer (450x300 3-L11TM): the office footing is fine.
+    assert oc.strip_footings_ncc(office, "FOOTINGS", "S", "veneer") == []
+    assert oc.strip_footings_ncc(office, "FOOTINGS", "Class M", "articulated veneer") == []
+    # Class M masonry veneer: 500 deep (4/L11TM = 360 mm2 covers 3-L12TM = 333).
+    (w,) = oc.strip_footings_ncc(office, "FOOTINGS", "AS2870 SITE CLASSIFICATION: M", "veneer")
+    assert "SF1 (450 deep)" in w and "4.2.15c" in w and "500 deep" in w
+    # Class M full masonry: 900 deep and 4-L12TM.
+    (w,) = oc.strip_footings_ncc(office, "FOOTINGS", "M", "full")
+    assert "450 deep" in w and "4/L11TM" in w and "900 deep" in w
+    # Depth written first, and outside the tables: no Table 4.2.15 check.
+    deep = _sheet([], [("SF1", "STRIP FOOTING 600 DEEP x 400 WIDE, 4/L12TM T&B")])
+    assert oc.strip_footings_ncc(deep, "FOOTINGS", "M", "articulated full") == []
+    assert oc.strip_footings_ncc(office, "FOOTINGS", "H1", "veneer") == []
+    assert oc.strip_footings_ncc(office, "FOOTINGS", "M", "") == []
+
+
+def test_ncc_422_sites_outside_the_housing_provisions():
+    from app import office_checks as oc
+    sh = _sheet([], [("SF1", "450W X 450 DEEP STRIP FOOTING")])
+    assert oc.site_outside_ncc(sh, "FOOTINGS", "M") == []
+    assert oc.site_outside_ncc(sh, "FOOTINGS", "") == []
+    (w,) = oc.site_outside_ncc(sh, "FOOTINGS", "Class H2")
+    assert "H2" in w and "AS 2870" in w
+    (w,) = oc.site_outside_ncc(sh, "FOOTINGS", "M-D")
+    assert "M-D" in w
+
+
+def test_ncc_42115_external_slab_cover():
+    from app import office_checks as oc
+    sh = _sheet([], [("S1", "100 THICK SLAB, SL82 TOP, 30 COVER"),
+                     ("S2", "PORCH SLAB 100 THICK, SL82 MESH TOP, 30 COVER"),
+                     ("S3", "CARPORT SLAB 100 THICK SL82 TOP, COVER 25"),
+                     ("S4", "PAVING SLAB 100 THICK, SL82 TOP, 40 COVER")])
+    (w,) = oc.external_slab_cover(sh, "FOOTINGS")
+    assert "S2 (30 cover)" in w and "S3 (25 cover)" in w and "S1" not in w and "S4" not in w
+
+
+def test_ncc_567_flat_bar_lintels_and_schedule():
+    import pymupdf
+    from app import office_checks as oc, pdf as P
+    assert ("UP TO 900", "100x10 FL") in P.MASONRY_LINTELS
+    pg = pymupdf.open().new_page(width=1190, height=842)
+    per = 72 / 25.4 / 100  # 1:100
+    els = [_el("member", "L5", 100, 100, 100 + 850 * per, 100),
+           _el("member", "L6", 100, 200, 100 + 850 * per, 200),
+           _el("member", "L7", 100, 300, 100 + 1200 * per, 300)]
+    sh = _sheet(els, [("L5", "75x10 FL GALV LINTEL IN BRICKWORK"), ("L6", "100x10 FL GALV"), ("L7", "100x10 FL GALV")])
+    ws = oc.flat_bar_lintels(sh, pg, 100, "WALLS")
+    assert len(ws) == 2 and "L5" in ws[0] and "to 700" in ws[0] and "L7" in ws[1] and "to 900" in ws[1]
+    assert oc.flat_bar_lintels(sh, pg, None, "WALLS") == []
+
+
+def test_ncc_standard_notes_where_the_sheet_has_the_item():
+    from types import SimpleNamespace
+    from app import pipeline
+    from app.schemas import SheetKind
+    design = SimpleNamespace(floor_system="slab on ground", floor_description="ceramic tiled living and wet areas",
+                             footing_system="stiffened raft", footing_details=["wet area set-down 50"],
+                             footing_site_class_used="M", external_wall_type="brick veneer", masonry_walls=[],
+                             framing_material="timber", governing_standard="AS 1684.2")
+    sh = _sheet([], [("S1", "100 THICK SLAB SL82 TOP"), ("SF1", "INTERNAL STRIP FOOTING 450W X 700 DEEP")])
+    pipeline.ncc_notes(SheetKind.FOOTINGS, sh, design)
+    joined = " ".join(sh.notes)
+    for clause in ("4.2.8", "4.2.19", "4.2.22", "4.2.15"):
+        assert clause in joined, clause
+    assert "6 m CENTRES" in joined and "6.2.1" not in joined and "STUMP" not in joined
+    n = len(sh.notes)
+    pipeline.ncc_notes(SheetKind.FOOTINGS, sh, design)
+    assert len(sh.notes) == n  # once
+    timber = SimpleNamespace(floor_system="suspended timber", floor_description="timber floor", footing_system="stumps",
+                             footing_details=[], footing_site_class_used="S")
+    sh = _sheet([], [("ST1", "100x100 F7 TP STUMPS ON 400 DIA PADS")])
+    pipeline.ncc_notes(SheetKind.FOOTINGS, sh, timber)
+    joined = " ".join(sh.notes)
+    assert "6.2.1" in joined and "4.2.13" in joined and "4.2.8" not in joined
+    walls = _sheet([], [])
+    pipeline.ncc_notes(SheetKind.WALLS, walls, design)
+    assert any("5.6.7" in n for n in walls.notes) and any("5.6.5" in n for n in walls.notes)
+    clad = SimpleNamespace(external_wall_type="weatherboard", masonry_walls=[], framing_material="timber",
+                           governing_standard="AS 1684.2")
+    walls = _sheet([], [])
+    pipeline.ncc_notes(SheetKind.WALLS, walls, clad)
+    assert walls.notes == []
