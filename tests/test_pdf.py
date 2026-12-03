@@ -603,3 +603,46 @@ def test_ncc_523_steel_lintels_in_masonry():
     assert len(out) == 2 and "L1 in the brickwork" in out[0] and "L2" not in out[0] and "L5" not in out[0]
     assert "L4" in out[1] and "3300" in out[1]
     assert OC.masonry_lintels(s, pg, 100, "W", masonry=False) == []
+
+
+def test_ncc_525_articulation_joints_to_as4773_table_13_1():
+    import pymupdf
+    from app import office_checks as OC
+    pg = pymupdf.open().new_page(width=1190, height=842)
+    # 1:100 (1 pt = 35.3 mm). One elevation: joints at x 100, 250 (5.3 m), 330 (2.8 m), 2.5 m high.
+    els = [_el("member", t, x, 300, x, 371) for t, x in (("AJ1", 100), ("AJ2", 250), ("AJ3", 330))]
+    s = _sheet(els)
+    s.classification = "AS2870 SITE CLASSIFICATION: M"
+    assert OC.articulation_joints(s, pg, 100, "A") == []  # M face finish: 6.0 m
+    out = OC.articulation_joints(s, pg, 100, "A", rendered=True)  # M rendered: 5.5 m - still ok
+    assert out == []
+    s.classification = "AS2870 SITE CLASSIFICATION: H2"  # 5.0 m face
+    out = OC.articulation_joints(s, pg, 100, "A")
+    assert len(out) == 1 and "5.3 m (max 5.0 m)" in out[0] and "H2" in out[0]
+    s.classification = "SITE CLASS: S"
+    assert OC.articulation_joints(s, pg, 100, "A") == []
+    s.classification = ""
+    assert "engineer" in OC.articulation_joints(s, pg, 100, "A", site="P (AS 2870)")[0]
+    # class M with a 1200 x 1200 opening between AJ1 and AJ2 (5.3 m): Cl 13.3(c) max 5000
+    win = pymupdf.Rect(150, 310, 184, 344)
+    out = OC.articulation_joints(s, pg, 100, "A", openings=[win], site="M")
+    assert len(out) == 1 and "max 5.0 m" in out[0]
+    # a joint over a 4.8 m garage door opening
+    door = pymupdf.Rect(300, 330, 436, 371)
+    s2 = _sheet([_el("member", "AJ1", 350, 300, 350, 330)])
+    out = OC.articulation_joints(s2, pg, 100, "A", openings=[door], site="M")
+    assert any("garage door" in o for o in out)
+    assert "no articulation joints" in OC.articulation_joints(_sheet([]), pg, 100, "A", site="H1")[0]
+
+
+def test_ncc_522_veneer_height():
+    import pymupdf
+    from app import office_checks as OC
+    pg = pymupdf.open().new_page(width=1190, height=842)
+    s = _sheet([_el("member", "AJ1", 100, 100, 100, 360)])  # 260 pt at 1:100 = 9.2 m
+    out = OC.veneer_height(s, pg, 100, "A")
+    assert len(out) == 1 and "8.5 m" in out[0] and "AJ1" in out[0]
+    s = _sheet([_el("member", "AJ1", 100, 100, 100, 180)])  # 2.8 m
+    assert OC.veneer_height(s, pg, 100, "A", "2.4 m ceilings", 2) == []
+    assert "3 storey" in OC.veneer_height(s, pg, 100, "A", "2.4 m", 3)[0]
+    assert "stated wall height" in OC.veneer_height(s, pg, 100, "A", "9.0 m to the parapet", 2)[0]

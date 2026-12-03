@@ -426,7 +426,13 @@ hold even if Claude slips:
   wall over 1.2 m high, bearers as deep as the 350 pier, a building of more than one storey, or
   brick base walls more than 12 m across (roof framing span); and, on a masonry job's wall sheet,
   5.2.3 - a lintel in the brickwork over an opening wider than 500 with no steel section named, or
-  a masonry opening longer than the office lintel schedule's 3300 (by the engineer).
+  a masonry opening longer than the office lintel schedule's 3300 (by the engineer). On the
+  articulation sheet: 5.2.2 - masonry veneer over 8.5 m high (the tallest joint, which runs the
+  full height of the masonry, or the stated wall height; 3+ storeys flagged to check); and 5.2.5 -
+  articulation joints to AS 4773.1 Cl 13.3 / Table 13.1: none needed on class A / S, by the engineer
+  on E / P, otherwise none drawn, spacing along an elevation over the table value for the site
+  class, finish (face or rendered / painted), height and joint width (max 5000 across openings
+  over 900 x 900), or a joint over a garage door opening.
 - **Masonry walls read from the elevations**: the drawing review lists every new wall shown in
   masonry on the elevations / sections and their material tags (e.g. 'MA - reclaimed red brick')
   in `masonry_walls`, even when most of the building is clad. The wall sheet then names them and

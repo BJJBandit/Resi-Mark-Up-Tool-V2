@@ -1496,6 +1496,11 @@ class SheetMeta:
     date: str
     masonry: bool = False  # brick veneer / masonry walls: wall sheet gets the masonry lintel schedule
     storeys: int = 1  # from the drawing review (NCC 5.2.6 engaged piers: single storey only)
+    # From the drawing review, for the NCC 5.2.2 / 5.2.5 checks on the articulation sheet: the AS 2870
+    # site class used, whether the masonry is rendered / painted, and the wall height stated.
+    site_class: str = ""
+    rendered: bool = False
+    wall_height: str = ""
     arete: bool = False  # sheets on the office Arete A3 title block (app/assets/title_block_a3.pdf)
     client: str = ""
     # Title block / structural notes field values typed in the tool (base field name -> value,
@@ -3198,7 +3203,7 @@ def _contain(geo: Geometry, sheet: MarkupSheet, lintels: list[int], bracing: lis
 
 
 def _articulation(src_page: pymupdf.Page, sheet: MarkupSheet, plan_page: pymupdf.Page | None,
-                  region: pymupdf.Rect, title: str) -> list[str]:
+                  region: pymupdf.Rect, title: str, meta: "SheetMeta | None" = None) -> list[str]:
     """Articulation sheet (on the elevation page): joints vertical and out of every
     window / door seen in the elevations; cross-check the elevation openings with the
     plan's coded openings."""
@@ -3220,6 +3225,10 @@ def _articulation(src_page: pymupdf.Page, sheet: MarkupSheet, plan_page: pymupdf
         if note:
             moved.append(e.tag)
     warnings = []
+    if meta is not None:  # NCC 5.2.5 (AS 4773.1 Cl 13.3 / Table 13.1) and 5.2.2
+        warnings += office_checks.articulation_joints(sheet, src_page, scale, title, openings, meta.site_class,
+                                                      meta.rendered)
+        warnings += office_checks.veneer_height(sheet, src_page, scale, title, meta.wall_height, meta.storeys)
     if moved:
         warnings.append(f"{title}: joint(s) ran through a window / door on the elevation and were moved to its "
                         f"jamb, check: {', '.join(moved)}")
@@ -3269,7 +3278,7 @@ def _markup_sheet(out, src, meta: SheetMeta, kind: SheetKind, sheet: MarkupSheet
     if kind == SheetKind.ARTICULATION:
         try:
             plan_page = src[plan_idx] if plan_idx is not None and 0 <= plan_idx < src.page_count else None
-            warnings += _articulation(src[idx], sheet, plan_page, m.clip, SHEET_TITLES[kind])
+            warnings += _articulation(src[idx], sheet, plan_page, m.clip, SHEET_TITLES[kind], meta)
         except Exception as e:
             warnings.append(f"{dwg_no}: articulation joint check skipped ({e})")
     else:
@@ -3608,7 +3617,10 @@ def _build_markup_pdf(
     out = pymupdf.open()
     meta = SheetMeta(project, job_no, rev, made_by, dt.date.today().strftime("%d/%m/%Y"),
                      masonry=_is_masonry(design), arete=arete_title_block and ARETE_TB.exists(), client=client,
-                     fields=dict(title_fields or {}), storeys=int(getattr(design, "storeys", 1) or 1))
+                     fields=dict(title_fields or {}), storeys=int(getattr(design, "storeys", 1) or 1),
+                     site_class=str(getattr(design, "footing_site_class_used", "") or ""),
+                     rendered=bool(re.search(r"RENDER|PAINT", str(getattr(design, "external_wall_type", "") or ""), re.I)),
+                     wall_height=str(getattr(design, "wall_height", "") or ""))
     if calc_sheet and getattr(design, "racking", None):
         meta.racking_notes = lambda sheet, aspect: calcs.racking_notes(design, sheet, aspect)
     overflow: list[list[str]] = []  # each sheet's notes block, for the SHEET NOTES pages
