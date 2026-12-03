@@ -3326,6 +3326,7 @@ def _markup_sheet(out, src, meta: SheetMeta, kind: SheetKind, sheet: MarkupSheet
         warnings += office_checks.base_wall_height(sheet, SHEET_TITLES[kind])
         warnings += office_checks.engaged_pier_width(sheet, SHEET_TITLES[kind])
         warnings += office_checks.engaged_pier_limits(sheet, src[idx], scale_, SHEET_TITLES[kind], meta.storeys)
+        warnings += office_checks.roof_piers(sheet, src[idx], scale_, SHEET_TITLES[kind])
         if kind == SheetKind.WALLS:
             warnings += office_checks.masonry_lintels(sheet, src[idx], scale_, SHEET_TITLES[kind], meta.masonry)
     except Exception:
