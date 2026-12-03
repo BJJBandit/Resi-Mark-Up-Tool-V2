@@ -141,18 +141,69 @@ SUBFLOOR_VENT_NOTE = ("SUBFLOOR VENTILATION: VENTS IN EXTERNAL AND INTERNAL SUBF
 LINTEL_NCC_NOTE = ("STEEL LINTELS IN MASONRY (NCC 5.6.7): GRADE 300 MIN; BEARING MIN 100 EACH END FOR SPANS UP TO 1 m, "
                    "150 OVER (OFFICE 150); LONG LEG VERTICAL; MASONRY TO OVERHANG THE HORIZONTAL LEG BY MAX 25; MIN 3 "
                    "COURSES AND MAX 3 m OF MASONRY OVER THE OPENING. CORROSION PROTECTION TO TABLE 5.6.7b: R1 / R2 HOT "
-                   "DIP GALVANISED 300 g/m2, R3 600 g/m2, R4 316L STAINLESS STEEL.")
+                   "DIP GALVANISED 300 g/m2, R3 600 g/m2, R4 316L STAINLESS STEEL. MIN 3 COURSES OR 250 OVER THE "
+                   "OPENING AND ANY GAP BEHIND THE VERTICAL LEG PACKED WITH MORTAR (AS 4773.1 CL 12.2).")
 WALL_TIE_NOTE = ("WALL TIES (NCC 5.6.5): VENEER TIES AT MAX 450 HORIZONTAL x 600 VERTICAL WITH STUDS AT 450, OR 600 x "
                  "400 WITH STUDS AT 600; CAVITY WALL TIES AT MAX 600 AND SOLID WALL TIES AT MAX 400 CENTRES; WITHIN 300 "
                  "OF OPENINGS, PANEL EDGES AND EACH SIDE OF ARTICULATION JOINTS AND WITHIN 200 OF THE TOP OF ENGAGED "
                  "PIERS; TIE DURABILITY BY DISTANCE FROM BREAKING SURF / SALT WATER.")
 
 
+# AS 4773.1:2015 Table 7.1 - type A veneer tie duty by wind class: (2400, 2700, 3000 high) x (450, 600 horizontal).
+VENEER_TIE_DUTY = {
+    "N1": "LLLLLL", "N2": "LLLLLL", "N3": "LLLMLM", "N4": "MMMMMM", "N5": "MHMHHH", "N6": "HHHHHH",
+    "C1": "LLLMLM", "C2": "MMMMMM", "C3": "MHMHHH", "C4": "HHHHHH",
+}
+# Table 8.3 - type A cavity tie duty at 600 vertical, (300, 450, 600) horizontal.
+CAVITY_TIE_DUTY = {
+    "N1": "LLL", "N2": "LLM", "N3": "LMM", "N4": "MMH", "N5": "MHH", "N6": "HHH",
+    "C1": "LMM", "C2": "MMH", "C3": "MHH", "C4": "HHH",
+}
+_DUTY = {"L": "LIGHT", "M": "MEDIUM", "H": "HEAVY"}
+MASONRY_DURABILITY_NOTE = (
+    "MASONRY CONSTRUCTION TO AS 4773.2. DURABILITY TO AS 4773.1 TABLE 4.1 BY EXPOSURE: MILD / MODERATE - BUILT-IN "
+    "COMPONENTS (TIES, STRAPS, CONNECTORS) R1, MORTAR M3; MARINE (1 - 10 km FROM A SURF COAST OR 100 m - 1 km FROM "
+    "A NON-SURF COAST) - R3, M3; SEVERE MARINE (WITHIN 1 km OF A SURF COAST OR 100 m OF A NON-SURF COAST) - R4 "
+    "(316 STAINLESS), M4, EXPOSURE GRADE UNITS; LINTELS WITHIN 200 m OF A SURF COAST R5 (316 STAINLESS).")
+DPC_NOTE = ("DAMP-PROOF COURSE AS LOW AS POSSIBLE AND NOT ABOVE FLOOR LEVEL, MIN 150 ABOVE FINISHED GROUND (100 ABOVE "
+            "SANDY WELL-DRAINED GROUND), 75 ABOVE PAVING, 50 ABOVE PAVING UNDER A CARPORT / VERANDAH (AS 4773.1 "
+            "CL 14.8.2).")
+SINGLE_LEAF_NOTE = ("SINGLE-LEAF EXTERNAL MASONRY TO HABITABLE ROOMS: WEATHER-RESISTANT COATING (3 COATS 100% ACRYLIC "
+                    "EXTERIOR PAINT, FIRST COAT BRUSHED IN, OR CEMENT PAINT + 2 COATS ACRYLIC, OR WATERPROOF RENDER + "
+                    "ELASTOMERIC COATING), TOOLED JOINTS, WINDOW REVEALS AND SILLS WATERPROOFED (AS 4773.1 CL 14.8.1).")
+
+
+def wall_tie_note(design, wind: str) -> str:
+    """NCC 5.6.5 tie spacing plus the AS 4773.1 type A tie duty for this job's wind class and wall
+    height (Table 7.1 veneer / Table 8.3 cavity)."""
+    from .office_checks import wind_rank
+    kind, n = wind_rank(wind)
+    wt = str(getattr(design, "external_wall_type", "") or "").upper()
+    cavity = bool(re.search(r"CAVITY|DOUBLE\s+(?:BRICK|SKIN|LEAF)", wt))
+    duty = ""
+    if kind:
+        key = f"{kind}{n}"
+        if cavity and key in CAVITY_TIE_DUTY:
+            d = CAVITY_TIE_DUTY[key]
+            duty = (f" CAVITY TIES TYPE A TO AS/NZS 2699.1, FOR {key}: {_DUTY[d[1]]} DUTY AT 450 OR {_DUTY[d[2]]} DUTY "
+                    "AT 600 HORIZONTAL, 600 VERTICAL (AS 4773.1 TABLE 8.3); DOUBLE TIES AT INTERSECTING WALLS.")
+        elif key in VENEER_TIE_DUTY:
+            hs = [float(v) * (1000 if u.upper() == "M" else 1)
+                  for v, u in re.findall(r"(\d+(?:\.\d+)?)\s*(M|MM)\b", str(getattr(design, "wall_height", "") or ""), re.I)]
+            hs = [v for v in hs if 1800 <= v <= 6000]
+            hmax = max(hs) if hs else 3000.0  # unknown: the tallest column
+            col = 0 if hmax <= 2400 else 1 if hmax <= 2700 else 2
+            d = VENEER_TIE_DUTY[key][col * 2: col * 2 + 2]
+            duty = (f" VENEER TIES TYPE A TO AS/NZS 2699.1, FOR {key} AND WALLS TO {(2400, 2700, 3000)[col]} HIGH: "
+                    f"{_DUTY[d[0]]} DUTY WITH STUDS AT 450, {_DUTY[d[1]]} DUTY AT 600 (AS 4773.1 TABLE 7.1).")
+    return WALL_TIE_NOTE + duty
+
+
 def _has_note(sheet: MarkupSheet, *words: str) -> bool:
     return any(all(w in n.upper() for w in words) for n in sheet.notes)
 
 
-def ncc_notes(kind: SheetKind, sheet: MarkupSheet, design: DesignAssessment | None) -> None:
+def ncc_notes(kind: SheetKind, sheet: MarkupSheet, design: DesignAssessment | None, wind: str = "") -> None:
     """NCC 2022 Housing Provisions notes where the sheet has the item: slab vapour barrier (4.2.8),
     tiles on a slab (4.2.19), slab recesses (4.2.22), internal strip footings (4.2.15), stumps
     (4.2.13), subfloor ventilation (6.2.1); on a masonry job's wall sheet, steel lintels (5.6.7)
@@ -194,7 +245,15 @@ def ncc_notes(kind: SheetKind, sheet: MarkupSheet, design: DesignAssessment | No
         if not _has_note(sheet, "5.6.7"):
             sheet.notes.append(f"-{LINTEL_NCC_NOTE}")
         if not _has_note(sheet, "WALL TIE") and not _has_note(sheet, "5.6.5"):
-            sheet.notes.append(f"-{WALL_TIE_NOTE}")
+            sheet.notes.append(f"-{wall_tie_note(design, wind)}")
+        if not _has_note(sheet, "TABLE 4.1") and not _has_note(sheet, "4773.2"):
+            sheet.notes.append(f"-{MASONRY_DURABILITY_NOTE}")
+        if not _has_note(sheet, "DAMP") and not _has_note(sheet, "DPC"):
+            sheet.notes.append(f"-{DPC_NOTE}")
+        wt = str(getattr(design, "external_wall_type", "") or "").upper()
+        if re.search(r"SINGLE[\s-]+(?:LEAF|SKIN)|BLOCKWORK|BLOCK\s+WALL", wt) and \
+                not re.search(r"VENEER|CAVITY|DOUBLE", wt) and not _has_note(sheet, "14.8.1"):
+            sheet.notes.append(f"-{SINGLE_LEAF_NOTE}")
 
 
 def office_notes(kind: SheetKind, sheet: MarkupSheet, references: list[str] | None = None, wind: str = "",
@@ -203,7 +262,7 @@ def office_notes(kind: SheetKind, sheet: MarkupSheet, references: list[str] | No
     wrote: footing sheets with piers - 'DOME TOP OF PIERS TO PREVENT PONDING. TYPICAL.'; footing
     sheets with engaged piers when AS 4773.1 was not supplied - the AS 4773.1 engineer check;
     the NCC notes (ncc_notes)."""
-    ncc_notes(kind, sheet, design)
+    ncc_notes(kind, sheet, design, wind)
     if kind not in (SheetKind.FOUNDATION, SheetKind.FOOTINGS):
         return
     if any(e.kind == "pier" for e in sheet.elements):

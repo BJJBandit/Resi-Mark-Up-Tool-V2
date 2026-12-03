@@ -825,3 +825,118 @@ def test_ncc_standard_notes_where_the_sheet_has_the_item():
     walls = _sheet([], [])
     pipeline.ncc_notes(SheetKind.WALLS, walls, clad)
     assert walls.notes == []
+
+
+def _elevations(spans, y0=300, y1=371):
+    """Elevations at 1:100 with brick coursing between y0 and y1, one per (x0, x1) in pt."""
+    import pymupdf
+    from app.snap import Geometry
+    pg = pymupdf.open().new_page(width=1190, height=842)
+    for x0, x1 in spans:
+        pg.draw_line((x0 - 10, y1), (x1 + 10, y1))
+        for x in (x0, x1):
+            pg.draw_line((x, y0), (x, y1))
+        for y in range(y0 + 10, y1, 10):
+            pg.draw_line((x0, y), (x1, y))
+    return pg, Geometry(pg)
+
+
+def test_as4773_movement_joints_on_every_site_class():
+    """Cl 13.5: clay walls 12 m or longer need expansion joints at max 8 m, within 4.5 m of corners;
+    Cl 13.4: block walls contraction joints at max 7 m. On class S, with no articulation joints."""
+    import pymupdf
+    from app import office_checks as OC
+    pg, geo = _elevations([(100, 500)])  # 400 pt = 14.1 m
+    win = pymupdf.Rect(200, 320, 230, 350)  # an opening gives the elevation row when no joints are drawn
+    s = _sheet([])
+    s.classification = "AS2870 SITE CLASSIFICATION: S"
+    (w,) = OC.movement_joints(s, pg, 100, "AJ", [win], geo, "clay")
+    assert "14.1 m wall with no expansion joint" in w and "13.5" in w
+    # EJ1 at 4.2 m, EJ2 at 12.0 m (7.8 m apart, 2.1 m from the east corner): fine
+    ej = [_el("member", "EJ1", 100 + 4200 / 35.28, 300, 100 + 4200 / 35.28, 371),
+          _el("member", "EJ2", 100 + 12000 / 35.28, 300, 100 + 12000 / 35.28, 371)]
+    s = _sheet(ej)
+    s.classification = "AS2870 SITE CLASSIFICATION: S"
+    assert OC.movement_joints(s, pg, 100, "AJ", [win], geo, "clay") == []
+    # one joint only: 9.9 m from the east corner
+    s = _sheet(ej[:1])
+    (w,) = OC.movement_joints(s, pg, 100, "AJ", [win], geo, "clay")
+    assert "9.9 m from a corner" in w
+    # a 10 m clay wall needs none; a 10 m block wall needs contraction joints
+    pg, geo = _elevations([(100, 100 + 10000 / 35.28)])
+    assert OC.movement_joints(_sheet([]), pg, 100, "AJ", [win], geo, "clay") == []
+    (w,) = OC.movement_joints(_sheet([]), pg, 100, "AJ", [win], geo, "concrete")
+    assert "no contraction joint" in w and "13.4" in w
+    assert OC.masonry_material("200 series concrete blockwork") == "concrete"
+    assert OC.masonry_material("brick veneer") == "clay"
+
+
+def test_as4773_lintels_table_12_2():
+    import pymupdf
+    from app import office_checks as OC
+    pg = pymupdf.open().new_page(width=1190, height=842)
+    per = 72 / 25.4 / 100
+    els = [_el("member", "L5", 100, 100, 100 + 3200 * per, 100),
+           _el("member", "L6", 100, 200, 100 + 2200 * per, 200),
+           _el("member", "L7", 100, 300, 100 + 1400 * per, 300)]
+    sh = _sheet(els, [("L5", "150x100x10 UA GALV LINTEL"), ("L6", "90x90x6 EA GALV"),
+                      ("L7", "100x75x8 UA GALV UNDER GIRDER TRUSS")])
+    out = OC.masonry_lintels_as4773(sh, pg, 100, "WALLS", masonry=True, tiled_roof=True)
+    assert "not in AS 4773.1 Table 12.2" in out[0] and "3000 under a tiled roof" in out[0]
+    assert "L5 150X100X10 UA about 3200 mm - max 3000" in out[1] and "nearest listed" in out[1]
+    assert "L6 90X90X6 EA about 2200 mm - max 1950" in out[1] and "L7" not in out[1]
+    assert "L7" in out[2] and "girder" in out[2]
+    out = OC.masonry_lintels_as4773(sh, pg, 100, "WALLS", masonry=True, tiled_roof=False)  # sheet roof: 3450 / 2200
+    assert len(out) == 2 and "L7" in out[1]
+    assert OC.masonry_lintels_as4773(sh, pg, 100, "WALLS", masonry=False) == []
+
+
+def test_ncc_vol2_scope_and_as4773_limits():
+    import pymupdf
+    from app import office_checks as OC
+    pg = pymupdf.open().new_page(width=1190, height=842)
+    per = 72 / 25.4 / 100
+    slab = _el("member", "S1", 100, 100, 100 + 19500 * per, 100 + 9000 * per)
+    (w,) = OC.housing_provisions_scope(_sheet([slab]), pg, 100, "F", "M", 1, "2.7 m", reentrant=2)
+    assert "2 re-entrant corners" in w and "19.5 m long" in w and "H1D4" in w
+    small = _el("member", "S1", 100, 100, 100 + 15000 * per, 100 + 9000 * per)
+    assert OC.housing_provisions_scope(_sheet([small]), pg, 100, "F", "M", 2, "2.7 m", reentrant=1) == []
+    assert "3 storeys" in OC.housing_provisions_scope(_sheet([small]), pg, 100, "F", "S", 3)[0]
+    assert OC.housing_provisions_scope(_sheet([slab]), pg, 100, "F", "H1", reentrant=3) == []  # named elsewhere
+    assert OC.masonry_wind_scope("W", "N3", True) == []
+    out = OC.masonry_wind_scope("W", "WIND CLASS N4", True)
+    assert len(out) == 2 and "H1D5" in out[0] and "tie-down rods" in out[1]
+    assert len(OC.masonry_wind_scope("W", "C2", True, reinforced=True)) == 1
+    assert OC.masonry_wind_scope("W", "N4", False) == []
+    (w,) = OC.building_limits("W", "40°", 1, "3.3 m", True)
+    assert "40 degrees" in w and "3300" in w
+    assert OC.building_limits("W", "22.5 deg", 2, "2.7 m", True) == []
+    piers = _sheet([], [("BP1", "230x230 BRICK PIER ON P1"), ("B1", "2/240x45 F7 TP BEARER")])
+    assert "14.6" in OC.subfloor_piers_as4773(piers, "F")[0]
+    piers.schedule.append(piers.schedule[0].model_copy(update={"tag": "EP1", "text": "350 x 230 ENGAGED PIER"}))
+    assert OC.subfloor_piers_as4773(piers, "F") == []
+    par = _sheet([], [("W1", "190 BLOCK PARAPET 900 HIGH")])
+    assert "14.9" in OC.parapets(par, "W", "N2")[0] and "outside" in OC.parapets(par, "W", "N4")[0]
+
+
+def test_as4773_wall_notes_tie_duty():
+    from types import SimpleNamespace
+    from app import pipeline
+    from app.schemas import SheetKind
+    veneer = SimpleNamespace(external_wall_type="brick veneer", wall_height="2.7 m", masonry_walls=[],
+                             framing_material="timber", governing_standard="AS 1684.2")
+    walls = _sheet([], [])
+    pipeline.ncc_notes(SheetKind.WALLS, walls, veneer, "N3")
+    joined = " ".join(walls.notes)
+    assert "FOR N3 AND WALLS TO 2700 HIGH: LIGHT DUTY WITH STUDS AT 450, MEDIUM DUTY AT 600" in joined
+    assert "TABLE 4.1" in joined and "14.8.2" in joined and "14.8.1" not in joined and "CL 12.2" in joined
+    cavity = SimpleNamespace(external_wall_type="double brick cavity", wall_height="", masonry_walls=[],
+                             framing_material="masonry", governing_standard="AS 4773.1")
+    walls = _sheet([], [])
+    pipeline.ncc_notes(SheetKind.WALLS, walls, cavity, "N2")
+    assert "FOR N2: LIGHT DUTY AT 450 OR MEDIUM DUTY AT 600" in " ".join(walls.notes)
+    block = SimpleNamespace(external_wall_type="single leaf 190 blockwork", wall_height="", masonry_walls=[],
+                            framing_material="masonry", governing_standard="AS 4773.1")
+    walls = _sheet([], [])
+    pipeline.ncc_notes(SheetKind.WALLS, walls, block, "N2")
+    assert any("14.8.1" in n for n in walls.notes)

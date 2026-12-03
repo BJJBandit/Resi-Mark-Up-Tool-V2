@@ -284,7 +284,7 @@ TAG_COLOURS = {
     "VB": VB_GREEN, "LD": LIGHT_BLUE, "DS": RED, "LP": ORANGE,
     "EB": RED, "SF": RED, "IB": RED, "TH": RED, "PAD": RED, "P": RED, "F": RED,
     "B": BLUE, "L": BLUE, "J": GREEN, "R": MAGENTA, "C": RED, "S": RED, "T": RED,
-    "UP": MAGENTA, "RB": MAGENTA, "HB": MAGENTA, "CJ": RED, "AJ": RED, "ST": BLUE,
+    "UP": MAGENTA, "RB": MAGENTA, "HB": MAGENTA, "CJ": RED, "AJ": RED, "EJ": RED, "ST": BLUE,
 }
 FOOTING_PREFIXES = {"EB", "SF", "IB", "TH", "PAD", "F"}
 
@@ -1503,6 +1503,13 @@ class SheetMeta:
     wall_height: str = ""
     cavity: bool = False  # cavity / double brick walls (AS 4773.1 Cl 13.3(f): joints min 470 from corners)
     wall_type: str = ""  # NCC 4.2 construction type (office_checks.ncc_wall_type), for the Table 4.2.15 check
+    # For the AS 4773.1 / NCC Vol Two scope checks: wind class, tiled roof (lintel load type B),
+    # roof pitch, and the masonry material (clay / concrete, for expansion vs contraction joints).
+    wind: str = ""
+    tiled_roof: bool = False
+    roof_pitch: str = ""
+    material: str = ""
+    reinforced: bool = False
     arete: bool = False  # sheets on the office Arete A3 title block (app/assets/title_block_a3.pdf)
     client: str = ""
     # Title block / structural notes field values typed in the tool (base field name -> value,
@@ -3219,7 +3226,7 @@ def _articulation(src_page: pymupdf.Page, sheet: MarkupSheet, plan_page: pymupdf
     w, h = src_page.rect.width, src_page.rect.height
     moved = []
     for i, e in enumerate(sheet.elements):
-        if e.kind != "member" or _prefix(e.tag) not in ("AJ", "CJ"):
+        if e.kind != "member" or _prefix(e.tag) not in ("AJ", "CJ", "EJ"):
             continue
         p = pymupdf.Point(e.start.x * w, e.start.y * h)
         q = pymupdf.Point(e.end.x * w, e.end.y * h)
@@ -3232,6 +3239,8 @@ def _articulation(src_page: pymupdf.Page, sheet: MarkupSheet, plan_page: pymupdf
         warnings += office_checks.articulation_joints(sheet, src_page, scale, title, openings, meta.site_class,
                                                       meta.rendered, geo=geo, cavity=meta.cavity)
         warnings += office_checks.veneer_height(sheet, src_page, scale, title, meta.wall_height, meta.storeys)
+        warnings += office_checks.movement_joints(sheet, src_page, scale, title, openings, geo, meta.material,
+                                                  meta.site_class)
     if moved:
         warnings.append(f"{title}: joint(s) ran through a window / door on the elevation and were moved to its "
                         f"jamb, check: {', '.join(moved)}")
@@ -3328,6 +3337,7 @@ def _markup_sheet(out, src, meta: SheetMeta, kind: SheetKind, sheet: MarkupSheet
         if kind in (SheetKind.FOUNDATION, SheetKind.FOOTINGS):
             warnings += office_checks.strip_footings_ncc(sheet, SHEET_TITLES[kind], meta.site_class, meta.wall_type)
             warnings += office_checks.site_outside_ncc(sheet, SHEET_TITLES[kind], meta.site_class)
+            warnings += office_checks.subfloor_piers_as4773(sheet, SHEET_TITLES[kind], meta.masonry)
         warnings += office_checks.stringers(sheet, SHEET_TITLES[kind])
         warnings += office_checks.base_wall_height(sheet, SHEET_TITLES[kind])
         warnings += office_checks.engaged_pier_width(sheet, SHEET_TITLES[kind])
@@ -3336,6 +3346,12 @@ def _markup_sheet(out, src, meta: SheetMeta, kind: SheetKind, sheet: MarkupSheet
         if kind == SheetKind.WALLS:
             warnings += office_checks.masonry_lintels(sheet, src[idx], scale_, SHEET_TITLES[kind], meta.masonry)
             warnings += office_checks.flat_bar_lintels(sheet, src[idx], scale_, SHEET_TITLES[kind])
+            warnings += office_checks.masonry_lintels_as4773(sheet, src[idx], scale_, SHEET_TITLES[kind], meta.masonry,
+                                                             meta.tiled_roof)
+            warnings += office_checks.masonry_wind_scope(SHEET_TITLES[kind], meta.wind, meta.masonry, meta.reinforced)
+            warnings += office_checks.building_limits(SHEET_TITLES[kind], meta.roof_pitch, meta.storeys,
+                                                      meta.wall_height, meta.masonry)
+        warnings += office_checks.parapets(sheet, SHEET_TITLES[kind], meta.wind)
     except Exception:
         pass
     if kind == SheetKind.WALLS:
@@ -3389,9 +3405,17 @@ def _markup_sheet(out, src, meta: SheetMeta, kind: SheetKind, sheet: MarkupSheet
             warnings.append(f"{dwg_no}: engaged piers along the walls not drawn ({e})")
     if kind in (SheetKind.FOUNDATION, SheetKind.FOOTINGS, SheetKind.FLOOR):
         try:
-            _reentrant_bars(page, sheet, m)
+            n_re = _reentrant_bars(page, sheet, m)
         except Exception as e:
+            n_re = 0
             warnings.append(f"{dwg_no}: re-entrant bars not drawn ({e})")
+        if kind in (SheetKind.FOUNDATION, SheetKind.FOOTINGS):
+            try:  # NCC Vol Two H1D4(2): when the Housing Provisions footing rules apply
+                warnings += office_checks.housing_provisions_scope(
+                    sheet, src[idx], drawing_scale(src[idx])[0], SHEET_TITLES[kind], meta.site_class, meta.storeys,
+                    meta.wall_height, n_re)
+            except Exception:
+                pass
         _external_slab_note(sheet)
     # Callouts first, so the tags keep clear of their boxes and leaders.
     try:
@@ -3632,7 +3656,14 @@ def _build_markup_pdf(
                      wall_height=str(getattr(design, "wall_height", "") or ""),
                      cavity=bool(re.search(r"CAVITY|DOUBLE\s+BRICK", str(getattr(design, "external_wall_type", "") or ""), re.I)),
                      wall_type=office_checks.ncc_wall_type(str(getattr(design, "external_wall_type", "") or ""),
-                                                           bool(getattr(design, "articulation_and_control_joints", None))))
+                                                           bool(getattr(design, "articulation_and_control_joints", None))),
+                     wind=str(getattr(design, "wind_classification_used", "") or getattr(geotech, "wind_classification", "") or ""),
+                     tiled_roof=bool(re.search(r"\bTIL", str(getattr(design, "roof_cladding", "") or ""), re.I)),
+                     roof_pitch=str(getattr(design, "roof_pitch", "") or ""),
+                     material=office_checks.masonry_material(str(getattr(design, "external_wall_type", "") or ""),
+                                                             " ".join(getattr(design, "masonry_walls", None) or [])),
+                     reinforced=bool(re.search(r"REINFORCED\s+(?:MASONRY|BLOCK)|CORE.?FILL",
+                                               str(getattr(design, "external_wall_type", "") or ""), re.I)))
     if calc_sheet and getattr(design, "racking", None):
         meta.racking_notes = lambda sheet, aspect: calcs.racking_notes(design, sheet, aspect)
     overflow: list[list[str]] = []  # each sheet's notes block, for the SHEET NOTES pages
