@@ -312,3 +312,138 @@ def masonry_lintels(sheet: MarkupSheet, page: pymupdf.Page, scale: int | None, t
         out.append(f"{title}: masonry opening longer than the office lintel schedule's {MASONRY_LINTEL_MAX_MM:.0f}: "
                    f"{items} - steel lintel by the engineer (NCC 5.2.3)")
     return out
+
+
+# AS 4773.1:2015 Table 13.1 - articulation joint spacing (m) for unreinforced masonry walls: per site
+# class, (face finish, rendered / painted) for walls up to 4 m high with 10 mm joints, 4 - 8.5 m with
+# 10 mm joints, and 4 - 8.5 m with 15 mm joints. Classes A and S need none (Cl 13.3); E and P are
+# outside the table (by the engineer).
+AJ_TABLE_13_1 = {
+    "M": ((6.0, 5.5), (4.2, 3.9), (6.0, 5.5)),
+    "H1": ((5.5, 5.0), (3.9, 3.5), (5.5, 5.0)),
+    "H2": ((5.0, 4.5), (3.5, 3.2), (5.0, 4.5)),
+}
+AJ_OPENING_MAX_MM = 5000.0  # Cl 13.3(c): openings more than 900 x 900 - joints at max 5000 centres
+VENEER_MAX_MM = 8500.0  # NCC 5.2.2
+_SITE_CLASS = re.compile(r"(?:CLASS(?:IFICATION)?|SITE)\s*[:\-]?\s*(A|S|M|H1|H2|E|P)(?:-D)?\b", re.I)
+
+
+def site_class(*texts: str) -> str:
+    """The AS 2870 site class named in any of the texts ('AS2870 SITE CLASSIFICATION: M' -> 'M')."""
+    for t in texts:
+        m = _SITE_CLASS.search(t or "")
+        if m:
+            return m.group(1).upper()
+        m = re.match(r"\s*(A|S|M|H1|H2|E|P)(?:-D)?\b", t or "", re.I)
+        if m:
+            return m.group(1).upper()
+    return ""
+
+
+def _joints(sheet: MarkupSheet, w: float, h: float) -> list[tuple[str, float, float, float]]:
+    """Articulation / control joints on the elevations: (tag, x, top, bottom) in page pt."""
+    out = []
+    for e in sheet.elements:
+        if e.kind == "member" and _prefix(e.tag) in ("AJ", "CJ"):
+            x = (e.start.x + e.end.x) / 2 * w
+            y0, y1 = sorted((e.start.y * h, e.end.y * h))
+            out.append((e.tag.strip().upper(), x, y0, y1))
+    return out
+
+
+def _elevation_rows(joints):
+    """Joints grouped by the elevation they are drawn on: vertical extents overlapping by at least
+    half the shorter one."""
+    rows: list[list] = []
+    for j in sorted(joints, key=lambda j: (j[2], j[1])):
+        for row in rows:
+            r0, r1 = min(k[2] for k in row), max(k[3] for k in row)
+            if min(r1, j[3]) - max(r0, j[2]) >= 0.5 * min(r1 - r0, j[3] - j[2]):
+                row.append(j)
+                break
+        else:
+            rows.append([j])
+    return rows
+
+
+def articulation_joints(sheet: MarkupSheet, page: pymupdf.Page, scale: int | None, title: str,
+                        openings: list | None = None, site: str = "", rendered: bool = False) -> list[str]:
+    """NCC 2022 Housing Provisions 5.2.5 (vertical articulation joints, to 5.6.8), checked against
+    AS 4773.1:2015 Cl 13.3 and Table 13.1 on the articulation sheet: joints are needed on site
+    classes M, H1, H2 (not A / S); spacing along each elevation within the table value for the site
+    class, finish, wall height and joint width, and within 5000 where the wall has openings more than
+    900 x 900; no joint above a garage door opening."""
+    site = site_class(sheet.classification, site)
+    w, h = page.rect.width, page.rect.height
+    joints = _joints(sheet, w, h)
+    if site in ("A", "S"):
+        return []
+    if site in ("E", "P"):
+        return [f"{title}: site class {site} is outside AS 4773.1 Table 13.1 - articulation joint spacing by the "
+                "engineer (NCC 5.2.5)"]
+    if site not in AJ_TABLE_13_1:
+        return []
+    if not joints:
+        return [f"{title}: no articulation joints drawn on a class {site} site - NCC 5.2.5 / AS 4773.1 Cl 13.3 needs "
+                "them in unreinforced masonry"]
+    if not scale:
+        return []
+    per_mm = 72 / 25.4 / scale
+    texts = " ".join([s.text for s in sheet.schedule] + [e.text or "" for e in sheet.elements])
+    wide = bool(re.search(r"\b15\s*(?:MM)?\s*(?:WIDE|JOINT)", texts, re.I))
+    out, over, garage = [], [], []
+    for row in _elevation_rows(joints):
+        tall = max(j[3] - j[2] for j in row) / per_mm > 4000
+        col = (2 if wide else 1) if tall else 0
+        limit = AJ_TABLE_13_1[site][col][1 if rendered else 0] * 1000
+        top, bot = min(j[2] for j in row), max(j[3] for j in row)
+        band = [r for r in (openings or []) if r.y0 < bot + 3 and r.y1 > top]
+        xs = sorted(j[1] for j in row)
+        for a, b in zip(xs, xs[1:]):
+            gap = (b - a) / per_mm
+            between = [r for r in band if r.x1 > a and r.x0 < b
+                       and r.width / per_mm > 900 and r.height / per_mm > 900]
+            cap = min(limit, AJ_OPENING_MAX_MM) if between else limit
+            if gap > cap * 1.05:
+                over.append(f"{gap / 1000:.1f} m (max {cap / 1000:.1f} m)")
+        for tag, x, y0, y1 in row:
+            for r in band:
+                if r.x0 + 1 < x < r.x1 - 1 and r.width / per_mm >= 2100 and y1 <= r.y0 + 2:
+                    garage.append(tag)
+    if over:
+        out.append(f"{title}: articulation joints further apart than AS 4773.1 Table 13.1 allows for class {site} "
+                   f"({'rendered / painted' if rendered else 'face'} masonry): {', '.join(over[:6])} - NCC 5.2.5")
+    if garage:
+        out.append(f"{title}: articulation joint(s) {', '.join(sorted(set(garage)))} above a door opening 2.1 m or wider "
+                   "(a garage door?) - not allowed over a garage door (AS 4773.1 Cl 13.3, NCC 5.2.5): move to the side of the opening")
+    return out
+
+
+_HEIGHT_MM = re.compile(r"(\d+(?:\.\d+)?)\s*(M|MM)\b", re.I)
+
+
+def veneer_height(sheet: MarkupSheet, page: pymupdf.Page, scale: int | None, title: str,
+                  wall_height: str = "", storeys: int | None = None) -> list[str]:
+    """NCC 2022 Housing Provisions 5.2.2: masonry veneer max 8.5 m high above the adjacent finished
+    ground. On the articulation sheet the joints run the full height of the masonry, so the
+    tallest one is the veneer height; the design's stated wall height and a building of three or
+    more storeys are checked too."""
+    worst, why = 0.0, ""
+    if scale:
+        per_mm = 72 / 25.4 / scale
+        w, h = page.rect.width, page.rect.height
+        for tag, _, y0, y1 in _joints(sheet, w, h):
+            if (y1 - y0) / per_mm > worst:
+                worst, why = (y1 - y0) / per_mm, f"joint {tag} on the elevation"
+    for v, u in _HEIGHT_MM.findall(wall_height or ""):
+        mm = float(v) * (1000 if u.upper() == "M" else 1)
+        if mm > worst and mm <= 30000:
+            worst, why = mm, "the stated wall height"
+    out = []
+    if worst > VENEER_MAX_MM:
+        out.append(f"{title}: masonry about {worst / 1000:.1f} m high ({why}) - NCC 5.2.2 limits masonry veneer to "
+                   f"{VENEER_MAX_MM / 1000:.1f} m above the finished ground: engineered design (engineer to confirm)")
+    elif storeys and storeys >= 3:
+        out.append(f"{title}: {storeys} storey building in masonry - check the veneer is within the "
+                   f"{VENEER_MAX_MM / 1000:.1f} m of NCC 5.2.2 above the finished ground")
+    return out
