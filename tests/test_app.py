@@ -74,6 +74,39 @@ def test_stored_standard_pdf_round_trip(client):
     assert client.get("/references").json() == []
 
 
+def test_always_use_stored_standard_is_in_every_review(client, monkeypatch):
+    """A stored standard marked 'Always use' (e.g. the NCC) goes into a review without being ticked."""
+    import time
+    import app.main as main
+    doc = pymupdf.open()
+    doc.new_page().insert_text((72, 72), "NCC HOUSING PROVISIONS")
+    data = doc.tobytes()
+    key = refstore.doc_key(data)
+    refstore.save_pdf(key, "NCC 2022 Housing Provisions.pdf", data, 1)
+    assert client.put(f"/references/{'0' * 32}/always?on=true").status_code == 404
+    assert client.put(f"/references/{key}/always?on=true").status_code == 200
+    (listed,) = client.get("/references").json()
+    assert listed["always"] is True and refstore.always_used() == [key]
+    refstore.save_pdf(key, "NCC copy.pdf", data, 1)  # storing it again keeps the setting
+    assert refstore.always_used() == [key]
+    seen = {}
+    monkeypatch.setattr(main, "_worker", lambda job_id, inp: seen.setdefault("inp", inp))
+    arch = pymupdf.open()
+    arch.new_page()
+    r = client.post("/jobs", data={"sheets": ["walls"]},
+                    files=[("architectural", ("arch.pdf", arch.tobytes(), "application/pdf"))])
+    assert r.status_code == 200, r.text
+    for _ in range(50):
+        if "inp" in seen:
+            break
+        time.sleep(0.02)
+    (ref,) = seen["inp"].references
+    assert ref.data == data and ref.pages is None  # pages picked from its contents
+    main.JOBS.pop(r.json()["id"], None)
+    assert client.put(f"/references/{key}/always?on=false").status_code == 200
+    assert refstore.always_used() == []
+
+
 def test_rebuilding_the_pdf_does_not_change_the_planned_sheets():
     """A re-run rebuilds every sheet; building must start from the sheets as planned or
     check clouds / added arrows pile up."""

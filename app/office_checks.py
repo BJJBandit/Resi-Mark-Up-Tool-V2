@@ -676,3 +676,151 @@ def roof_piers(sheet: MarkupSheet, page: pymupdf.Page, scale: int | None, title:
             out.append(f"{title}: masonry piers carrying the roof ({', '.join(sorted(tags))}) drawn up to "
                        f"{worst / 1000:.1f} m apart - NCC 5.5.2 max {ROOF_PIER_MAX_CTRS_MM / 1000:.0f} m centres")
     return out
+
+
+# ---------------------------------------------------------------------------
+# NCC 2022 Housing Provisions Part 4.2 (footings and slabs) and 5.6.7 (steel lintels)
+
+_COVER = re.compile(r"(\d{2})\s*(?:MM\s*)?(?:MIN(?:IMUM)?\s*)?COVER|COVER\s*(?:OF\s*|MIN(?:IMUM)?\s*|[:=]\s*)?(\d{2})\b", re.I)
+_EXTERNAL_SLAB = re.compile(_EXTERNAL.pattern + r"|CARPORT|DECK.?LEVEL", re.I)
+EXTERNAL_COVER_MM = 40  # NCC 4.2.11(5): 40 to unprotected ground and to external exposure
+
+
+def external_slab_cover(sheet: MarkupSheet, title: str) -> list[str]:
+    """External slabs (porch, paving, patio, carport) with less than 40 cover: NCC 4.2.11(5) needs
+    40 to unprotected ground / external exposure (30 is only to a membrane-protected face)."""
+    low = []
+    for s in sheet.schedule:
+        if not _EXTERNAL_SLAB.search(s.text) or not re.search(r"SLAB|PAVING|MESH|SL\d{2}", s.text, re.I):
+            continue
+        for m in _COVER.finditer(s.text):
+            v = int(m.group(1) or m.group(2))
+            if v < EXTERNAL_COVER_MM:
+                low.append(f"{s.tag.strip()} ({v} cover)")
+                break
+    if not low:
+        return []
+    return [f"{title}: external slab(s) with less than {EXTERNAL_COVER_MM} cover ({', '.join(low)}) - NCC 2022 "
+            f"Housing Provisions 4.2.11(5) needs {EXTERNAL_COVER_MM} to unprotected ground and external exposure"]
+
+
+# NCC Tables 4.2.15a-c: strip footings - (min depth D, min width B, bars top and bottom, bar) by site
+# class and external wall construction.
+STRIP_FOOTING_TABLE = {
+    "A": {"frame": (300, 300, 3, "L8"), "articulated veneer": (300, 300, 3, "L8"), "veneer": (300, 300, 3, "L8"),
+          "articulated full": (300, 400, 4, "L8"), "full": (300, 400, 4, "L8")},
+    "S": {"frame": (400, 300, 3, "L8"), "articulated veneer": (400, 300, 3, "L8"), "veneer": (400, 300, 3, "L8"),
+          "articulated full": (400, 400, 4, "L11"), "full": (500, 400, 4, "L11")},
+    "M": {"frame": (400, 300, 3, "L11"), "articulated veneer": (450, 300, 3, "L11"), "veneer": (500, 300, 3, "L12"),
+          "articulated full": (600, 400, 4, "L12"), "full": (900, 400, 4, "L12")},
+}
+WALL_NAMES = {"frame": "clad frame", "articulated veneer": "articulated masonry veneer", "veneer": "masonry veneer",
+              "articulated full": "articulated full masonry", "full": "full masonry"}
+BAR_AREA = {"L8": 45.0, "L11": 90.0, "L12": 111.0, "N10": 78.0, "N12": 113.0, "N16": 201.0, "N20": 314.0}
+_DIMS = re.compile(r"(\d{3,4})\s*(?:MM\s*)?(W(?:IDE)?|D(?:EEP)?)?\s*[xX]\s*(?:MIN\.?\s*)?(\d{3,4})\s*(?:MM\s*)?"
+                   r"(W(?:IDE)?|D(?:EEP)?)?", re.I)
+_BARS = re.compile(r"(\d+)\s*[/\-]?\s*(L8|L11|L12|N10|N12|N16|N20)\s*(?:TM)?\b", re.I)
+
+
+def ncc_wall_type(external_wall_type: str, articulated: bool = False) -> str:
+    """The NCC 4.2 'type of construction' for the external walls: frame, veneer or full masonry,
+    articulated where the design has articulation joints."""
+    t = (external_wall_type or "").upper()
+    if not t.strip():
+        return ""
+    if re.search(r"DOUBLE\s+(?:BRICK|SKIN|LEAF)|CAVITY|FULL\s+MASONRY|SOLID\s+(?:BRICK|MASONRY)|BLOCK|"
+                 r"LOAD.?BEARING\s+(?:BRICK|MASONRY)", t):
+        base = "full"
+    elif re.search(r"VENEER|BRICK|MASONRY|STONE", t):
+        base = "veneer"
+    else:
+        base = "frame"
+    return f"articulated {base}" if articulated and base != "frame" else base
+
+
+def _site_full(site: str) -> str:
+    """'M-D', 'H1', 'P' ... from the design's site class text ('' if none named)."""
+    t = (site or "").upper()
+    m = re.search(r"(?:CLASS(?:IFICATION)?|SITE)\s*[:\-]?\s*(A|S|M|H1|H2|E|P)(-D)?\b", t) or \
+        re.search(r"^\s*(A|S|M|H1|H2|E|P)(-D)?\b", t) or re.search(r"\b(H1|H2|E|P|M)(-D)\b", t)
+    return (m.group(1) + (m.group(2) or "")) if m else ""
+
+
+def strip_footings_ncc(sheet: MarkupSheet, title: str, site: str, wall_type: str) -> list[str]:
+    """Strip footings (SF) smaller than NCC Tables 4.2.15a-c for the site class (A / S / M) and
+    the external wall construction: depth, width and bars top and bottom (bar area, so 4/L11TM
+    counts for 3-L12TM)."""
+    cls = _site_full(site)
+    req = STRIP_FOOTING_TABLE.get(cls, {}).get(wall_type)
+    if not req:
+        return []
+    d_min, b_min, n, bar = req
+    need = n * BAR_AREA[bar]
+    out = []
+    for s in sheet.schedule:
+        text = s.text.upper()
+        if _prefix(s.tag) != "SF" or "PAD" in text:
+            continue
+        short = []
+        m = _DIMS.search(text)
+        if m:
+            a, la, b, lb = int(m.group(1)), (m.group(2) or "")[:1], int(m.group(3)), (m.group(4) or "")[:1]
+            width, depth = (b, a) if la == "D" or lb == "W" else (a, b)  # office writes width x depth
+            if depth < d_min:
+                short.append(f"{depth} deep")
+            if width < b_min:
+                short.append(f"{width} wide")
+        bars = _BARS.search(text)
+        if bars:
+            area = int(bars.group(1)) * BAR_AREA[bars.group(2).upper()]
+            if area < need * 0.97:
+                short.append(f"{bars.group(1)}/{bars.group(2).upper()}TM")
+        if short:
+            out.append(f"{title}: {s.tag.strip()} ({', '.join(short)}) is under NCC 2022 Housing Provisions Table "
+                       f"4.2.15{'c' if cls == 'M' else 'a/b'} for class {cls}, {WALL_NAMES[wall_type]}: min {d_min} deep "
+                       f"x {b_min} wide with {n}-{bar}TM top and bottom - enlarge it or design it to AS 2870")
+    return out
+
+
+def site_outside_ncc(sheet: MarkupSheet, title: str, site: str) -> list[str]:
+    """NCC 4.2.2: the Housing Provisions footings cover class A, S and M sites only - H1, H2, E, P
+    and deep-seated (-D) sites need footings designed to AS 2870 (engineer)."""
+    cls = _site_full(site)
+    if not cls or cls in ("A", "S", "M"):
+        return []
+    if not any(_prefix(s.tag) in ("SF", "EB", "IB", "S", "P", "PF") for s in sheet.schedule) and \
+            not any(e.kind in ("pier", "member") for e in sheet.elements):
+        return []
+    return [f"{title}: site class {cls} is outside the NCC 2022 Housing Provisions footing tables (4.2.2 - class A, "
+            "S and M only) - footings and slab to be designed to AS 2870 by the engineer"]
+
+
+# NCC Table 5.6.7a: flat bar lintels - max clear span (mm) by width.
+FLAT_BAR_MAX_MM = {75: 700.0, 100: 900.0}
+_FLAT = re.compile(r"\b(\d{2,3})\s*[xX]\s*(\d{1,2})\s*(?:MM\s*)?(?:FL|FLAT)\b", re.I)
+
+
+def flat_bar_lintels(sheet: MarkupSheet, page: pymupdf.Page, scale: int | None, title: str) -> list[str]:
+    """Flat bar masonry lintels longer than NCC Table 5.6.7a allows (75x8 to 700, 100x10 to 900),
+    from the lintel's own schedule line / callout and its drawn length."""
+    if not scale:
+        return []
+    spec = {s.tag.strip().upper(): s.text for s in sheet.schedule}
+    w, h = page.rect.width, page.rect.height
+    per_mm = 72 / 25.4 / scale
+    long_ = {}
+    for e in sheet.elements:
+        if e.kind != "member" or _prefix(e.tag) != "L":
+            continue
+        tag = e.tag.strip().upper()
+        m = _FLAT.search(f"{spec.get(tag, '')} {e.text or ''}")
+        if not m:
+            continue
+        width, thick = int(m.group(1)), int(m.group(2))
+        limit = 900.0 if width >= 100 and thick >= 10 else 700.0 if width >= 75 and thick >= 8 else 0.0
+        span = abs(pymupdf.Point(e.end.x * w, e.end.y * h) - pymupdf.Point(e.start.x * w, e.start.y * h)) / per_mm
+        if span > limit * 1.05:
+            long_[tag] = (m.group(0).upper(), span, limit)
+    return [f"{title}: {t} {fl} over about {s:.0f} mm - NCC 2022 Housing Provisions Table 5.6.7a allows flat bar "
+            f"{'to ' + format(lim, '.0f') if lim else 'of 75x8 / 100x10 only'} (75x8 to 700, 100x10 to 900); use the "
+            "size from the masonry lintel schedule" for t, (fl, s, lim) in sorted(long_.items())]
