@@ -422,6 +422,11 @@ hold even if Claude slips:
   within 900 mm of another on the same wall (`ENGAGED_PIER_MERGE_MM`) is merged into it, keeping
   the bearer-end one. Never on a strip footing described (schedule, callout or note naming it) as
   under a brick veneer, skirt / infill or non-loadbearing masonry - the wall line is still drawn.
+- **NCC 2022 Housing Provisions checks** (warnings for the engineer): engaged piers to 5.2.6 - base
+  wall over 1.2 m high, bearers as deep as the 350 pier, a building of more than one storey, or
+  brick base walls more than 12 m across (roof framing span); and, on a masonry job's wall sheet,
+  5.2.3 - a lintel in the brickwork over an opening wider than 500 with no steel section named, or
+  a masonry opening longer than the office lintel schedule's 3300 (by the engineer).
 - **Masonry walls read from the elevations**: the drawing review lists every new wall shown in
   masonry on the elevations / sections and their material tags (e.g. 'MA - reclaimed red brick')
   in `masonry_walls`, even when most of the building is clad. The wall sheet then names them and

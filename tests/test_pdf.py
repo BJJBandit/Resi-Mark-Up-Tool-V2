@@ -567,3 +567,39 @@ def test_strip_footing_bored_piers_at_3000_not_1800():
     assert strip_footing_pier_spacing(s) == 2
     assert "MAX 3000 CTRS AND AT CORNERS" in s.elements[0].text and "1800" in s.elements[1].text
     assert "MAX 3000 CENTRES" in s.schedule[0].text and "1800" in s.schedule[1].text
+
+
+def test_ncc_526_single_storey_and_12m_roof_span():
+    import pymupdf
+    from app import office_checks as OC
+    pg = pymupdf.open().new_page(width=1190, height=842)
+    # 1:100 - 1 pt = 35.3 mm: walls 400 x 300 pt = 14.1 x 10.6 m (within 12 m across)
+    els = [_el("member", "SF1", 100, 100, 500, 100), _el("member", "SF1", 500, 100, 500, 400),
+           _el("member", "SF1", 500, 400, 100, 400), _el("member", "SF1", 100, 400, 100, 100),
+           _el("pier", "EP1", 100, 250)]
+    s = _sheet(els)
+    assert OC.engaged_pier_limits(s, pg, 100, "F", 1) == []
+    out = OC.engaged_pier_limits(s, pg, 100, "F", 2)
+    assert len(out) == 1 and "single storey" in out[0]
+    wide = _sheet(els[:1] + [_el("member", "SF1", 500, 100, 500, 500), _el("member", "SF1", 500, 500, 100, 500),
+                             _el("member", "SF1", 100, 500, 100, 100), _el("pier", "EP1", 100, 250)])
+    out = OC.engaged_pier_limits(wide, pg, 100, "F", 1)  # 14.1 m both ways
+    assert len(out) == 1 and "12 m" in out[0]
+    assert OC.engaged_pier_limits(_sheet(els[:4]), pg, 100, "F", 2) == []  # no engaged piers
+
+
+def test_ncc_523_steel_lintels_in_masonry():
+    import pymupdf
+    from app import office_checks as OC
+    pg = pymupdf.open().new_page(width=1190, height=842)
+    # 1:100: 34 pt = 1200 mm, 10 pt = 353 mm, 100 pt = 3530 mm
+    s = _sheet([_el("member", "L1", 100, 100, 134, 100), _el("member", "L2", 200, 100, 210, 100),
+                _el("member", "L3", 300, 100, 334, 100), _el("member", "L4", 400, 100, 500, 100),
+                _el("member", "L5", 100, 300, 134, 300)],
+               [("L1", "2/140x45 F7 TP LINTEL IN BRICK VENEER OUTER SKIN"), ("L2", "90x45 TIMBER IN BRICKWORK"),
+                ("L3", "100x75x8 UA STEEL LINTEL TO BRICKWORK"), ("L4", "150x100x10 UA TO BRICKWORK"),
+                ("L5", "2/140x45 F7 TP LINTEL")])
+    out = OC.masonry_lintels(s, pg, 100, "W", masonry=True)
+    assert len(out) == 2 and "L1 in the brickwork" in out[0] and "L2" not in out[0] and "L5" not in out[0]
+    assert "L4" in out[1] and "3300" in out[1]
+    assert OC.masonry_lintels(s, pg, 100, "W", masonry=False) == []
