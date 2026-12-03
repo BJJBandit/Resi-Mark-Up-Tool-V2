@@ -239,3 +239,76 @@ def engaged_pier_width(sheet: MarkupSheet, title: str, pier_width_mm: float = 35
         return [f"{title}: bearers {deepest:.0f} deep on engaged piers {pier_width_mm:.0f} wide - the pier must be "
                 "wider than the section it supports (NCC 5.2.6)"]
     return []
+
+
+ROOF_SPAN_MAX_MM = 12000.0
+
+
+def engaged_pier_limits(sheet: MarkupSheet, page: pymupdf.Page, scale: int | None, title: str,
+                        storeys: int | None = None) -> list[str]:
+    """NCC 2022 Housing Provisions 5.2.6: engaged piers carrying subfloor framing support no more
+    than a single storey with a roof framing span of max 12 m. A footing sheet with engaged piers
+    is flagged when the design has more than one storey, or when the brick base walls enclose a
+    building wider than 12 m (the short side of the walls' extent - the span the roof framing has
+    to cover unless it lands on internal walls)."""
+    if not any(e.kind == "pier" and re.match(r"EP\d*$", e.tag.strip().upper()) for e in sheet.elements):
+        return []
+    out = []
+    if storeys and storeys > 1:
+        out.append(f"{title}: engaged piers carry the floor of a {storeys} storey building - NCC 5.2.6 limits them "
+                   "to a single storey: engineered design needed (engineer to confirm)")
+    if scale:
+        w, h = page.rect.width, page.rect.height
+        per_mm = 72 / 25.4 / scale
+        pts = [(p.x * w, p.y * h) for e in sheet.elements
+               if e.kind == "member" and _prefix(e.tag) == "SF" for p in (e.start, e.end)]
+        if len(pts) >= 4:
+            xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+            width = min(max(xs) - min(xs), max(ys) - min(ys)) / per_mm
+            if width > ROOF_SPAN_MAX_MM:
+                out.append(f"{title}: brick base walls about {width / 1000:.1f} m across - NCC 5.2.6 limits engaged "
+                           f"piers to a roof framing span of max {ROOF_SPAN_MAX_MM / 1000:.0f} m: check the roof "
+                           "framing lands on internal walls, or engineered design (engineer to confirm)")
+    return out
+
+
+_STEEL_LINTEL = re.compile(r"\b(UA|EA|FL|PFC|UB|UC|SHS|RHS|CHS|GALV\w*|STEEL)\b", re.I)
+_MASONRY_WORD = re.compile(r"BRICK|MASONRY|BLOCK|VENEER|OUTER\s+SKIN|STONE", re.I)
+MASONRY_LINTEL_MAX_MM = 3300.0  # the office masonry lintel schedule's largest range
+
+
+def masonry_lintels(sheet: MarkupSheet, page: pymupdf.Page, scale: int | None, title: str,
+                    masonry: bool = False) -> list[str]:
+    """NCC 2022 Housing Provisions 5.2.3: openings in masonry wider than 500 need a steel lintel.
+    On a masonry job's wall sheet: a lintel over 500 whose own line (schedule / text) puts it in
+    the brickwork but names no steel section is flagged; so is an opening longer than the office
+    masonry lintel schedule covers (3300) - by the engineer."""
+    if not masonry:
+        return []
+    spec = {s.tag.strip().upper(): s.text for s in sheet.schedule}
+    w, h = page.rect.width, page.rect.height
+    per_mm = (72 / 25.4 / scale) if scale else None
+    timber, long_ = set(), {}
+    for e in sheet.elements:
+        if e.kind != "member" or _prefix(e.tag) != "L":
+            continue
+        tag = e.tag.strip().upper()
+        text = f"{spec.get(tag, '')} {e.text or ''}"
+        span = None
+        if per_mm:
+            span = abs(pymupdf.Point(e.end.x * w, e.end.y * h) - pymupdf.Point(e.start.x * w, e.start.y * h)) / per_mm
+        if span is not None and span <= 500:
+            continue
+        if _MASONRY_WORD.search(text) and not _STEEL_LINTEL.search(text):
+            timber.add(tag)
+        if span and span > MASONRY_LINTEL_MAX_MM * 1.05 and (_MASONRY_WORD.search(text) or _STEEL_LINTEL.search(text)):
+            long_[tag] = max(long_.get(tag, 0.0), span)
+    out = []
+    if timber:
+        out.append(f"{title}: {', '.join(sorted(timber))} in the brickwork over an opening wider than 500 with no steel "
+                   "section named - NCC 5.2.3 needs a steel lintel (office masonry lintel schedule)")
+    if long_:
+        items = ", ".join(f"{t} (about {s:.0f} mm)" for t, s in sorted(long_.items()))
+        out.append(f"{title}: masonry opening longer than the office lintel schedule's {MASONRY_LINTEL_MAX_MM:.0f}: "
+                   f"{items} - steel lintel by the engineer (NCC 5.2.3)")
+    return out

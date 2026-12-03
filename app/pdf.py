@@ -1495,6 +1495,7 @@ class SheetMeta:
     made_by: str
     date: str
     masonry: bool = False  # brick veneer / masonry walls: wall sheet gets the masonry lintel schedule
+    storeys: int = 1  # from the drawing review (NCC 5.2.6 engaged piers: single storey only)
     arete: bool = False  # sheets on the office Arete A3 title block (app/assets/title_block_a3.pdf)
     client: str = ""
     # Title block / structural notes field values typed in the tool (base field name -> value,
@@ -3314,6 +3315,9 @@ def _markup_sheet(out, src, meta: SheetMeta, kind: SheetKind, sheet: MarkupSheet
         warnings += office_checks.stringers(sheet, SHEET_TITLES[kind])
         warnings += office_checks.base_wall_height(sheet, SHEET_TITLES[kind])
         warnings += office_checks.engaged_pier_width(sheet, SHEET_TITLES[kind])
+        warnings += office_checks.engaged_pier_limits(sheet, src[idx], scale_, SHEET_TITLES[kind], meta.storeys)
+        if kind == SheetKind.WALLS:
+            warnings += office_checks.masonry_lintels(sheet, src[idx], scale_, SHEET_TITLES[kind], meta.masonry)
     except Exception:
         pass
     if kind == SheetKind.WALLS:
@@ -3604,7 +3608,7 @@ def _build_markup_pdf(
     out = pymupdf.open()
     meta = SheetMeta(project, job_no, rev, made_by, dt.date.today().strftime("%d/%m/%Y"),
                      masonry=_is_masonry(design), arete=arete_title_block and ARETE_TB.exists(), client=client,
-                     fields=dict(title_fields or {}))
+                     fields=dict(title_fields or {}), storeys=int(getattr(design, "storeys", 1) or 1))
     if calc_sheet and getattr(design, "racking", None):
         meta.racking_notes = lambda sheet, aspect: calcs.racking_notes(design, sheet, aspect)
     overflow: list[list[str]] = []  # each sheet's notes block, for the SHEET NOTES pages
