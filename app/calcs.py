@@ -173,7 +173,11 @@ def lines(geotech: GeotechReview, design: DesignAssessment, checks: list[Directi
                  + ("OK" if c.ok and c.panels else "NOT ADEQUATE - ADD BRACING"))
         L.append("")
     if not checks:
-        L += ["-NO RACKING FORCES TO CHECK.", ""]
+        if getattr(design, "racking", None):  # forces worked out, but no wall sheet with panels to count
+            L += ["-NO WALL FRAMING SHEET IN THIS SET - THE BRACING PANELS ARE NOT CHECKED AGAINST THE RACKING "
+                  "FORCES ABOVE. ENGINEER TO CONFIRM.", ""]
+        else:
+            L += ["-NO RACKING FORCES TO CHECK.", ""]
     members = [(i, c) for i, c in enumerate(design.calculations) if not _bracing_item(c.topic)]
     if members:
         L += ["MEMBER AND FOOTING CALCULATIONS", ""]

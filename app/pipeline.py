@@ -138,6 +138,8 @@ SUBFLOOR_VENT_NOTE = ("SUBFLOOR VENTILATION: VENTS IN EXTERNAL AND INTERNAL SUBF
                       "6000 mm2 PER m OF WALL IN CLIMATE ZONES A / B / C (HALF WITH A GROUND VAPOUR BARRIER), EVENLY "
                       "SPACED, MAX 600 FROM CORNERS AND ALIGNED THROUGH BOTH LEAVES; MIN 150 CLEARANCE GROUND TO "
                       "BEARERS (400 WHERE A TERMITE INSPECTION ZONE IS NEEDED) (NCC 6.2.1).")
+VENT_AREA_TEXT = ("VENT AREA NOT LESS THAN 2000 / 4000 / 6000 mm2 PER m OF WALL IN CLIMATE ZONES A / B / C (HALF "
+                  "WITH A GROUND VAPOUR BARRIER) (NCC 6.2.1).")
 LINTEL_NCC_NOTE = ("STEEL LINTELS IN MASONRY (NCC 5.6.7): GRADE 300 MIN; BEARING MIN 100 EACH END FOR SPANS UP TO 1 m, "
                    "150 OVER (OFFICE 150); LONG LEG VERTICAL; MASONRY TO OVERHANG THE HORIZONTAL LEG BY MAX 25; MIN 3 "
                    "COURSES AND MAX 3 m OF MASONRY OVER THE OPENING. CORROSION PROTECTION TO TABLE 5.6.7b: R1 / R2 HOT "
@@ -222,7 +224,14 @@ def ncc_notes(kind: SheetKind, sheet: MarkupSheet, design: DesignAssessment | No
             if re.search(r"\bTIL(?:E|ED|ES|ING)\b", floor) and not _has_note(sheet, "4.2.19") and \
                     not _has_note(sheet, "TILE", "SL92"):
                 sheet.notes.append(f"-{TILED_SLAB_NOTE}")
-            if re.search(r"SET.?DOWN|RECESS", text + " " + floor) and not _has_note(sheet, "4.2.22"):
+            # A set-down / recess IN THE SLAB (not a trimmed-down timber floor for a shower).
+            pieces = [s.text for s in sheet.schedule] + [e.text or "" for e in sheet.elements] + sheet.notes + \
+                [str(getattr(design, k, "") or "") for k in ("floor_description", "footing_system")] + \
+                list(getattr(design, "footing_details", None) or [])
+            slab_floor = not re.search(r"TIMBER|SUSPENDED", str(getattr(design, "floor_system", "") or ""), re.I)
+            recess = any(re.search(r"SET.?DOWN|RECESS", t, re.I) and (slab_floor or re.search(r"SLAB", t, re.I))
+                         and not re.search(r"JOIST|TIMBER|TRIM", t, re.I) for t in pieces)
+            if recess and not _has_note(sheet, "4.2.22"):
                 sheet.notes.append(f"-{RECESS_NOTE}")
         if any(re.match(r"SF\d", s.tag.strip().upper()) and "INTERNAL" in s.text.upper() for s in sheet.schedule) \
                 or re.search(r"INTERNAL\s+STRIP", text):
@@ -239,8 +248,14 @@ def ncc_notes(kind: SheetKind, sheet: MarkupSheet, design: DesignAssessment | No
         system = str(getattr(design, "floor_system", "") or "").upper()
         suspended = re.search(r"SUSPENDED\s+TIMBER|TIMBER", system) or \
             any(re.match(r"EP\d", s.tag.strip().upper()) for s in sheet.schedule)
-        if suspended and not _has_note(sheet, "VENTILATION") and not _has_note(sheet, "6.2.1"):
-            sheet.notes.append(f"-{SUBFLOOR_VENT_NOTE}")
+        if suspended:
+            have = [i for i, n in enumerate(sheet.notes) if re.search(r"VENTILATION|6\.2\.1", n, re.I)]
+            if not have:
+                sheet.notes.append(f"-{SUBFLOOR_VENT_NOTE}")
+            elif not any(re.search(r"\b[246]\s?000\b|MM2|MM²", sheet.notes[i], re.I) for i in have):
+                # Claude's own ventilation note without the vent area: add it.
+                i = have[0]
+                sheet.notes[i] = sheet.notes[i].rstrip() + " " + VENT_AREA_TEXT
     elif kind == SheetKind.WALLS and design is not None and _is_masonry(design):
         if not _has_note(sheet, "5.6.7"):
             sheet.notes.append(f"-{LINTEL_NCC_NOTE}")
