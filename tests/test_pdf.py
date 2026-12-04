@@ -940,3 +940,25 @@ def test_as4773_wall_notes_tie_duty():
     walls = _sheet([], [])
     pipeline.ncc_notes(SheetKind.WALLS, walls, block, "N2")
     assert any("14.8.1" in n for n in walls.notes)
+
+
+def test_ncc_notes_from_markup_69():
+    """Job 69: a shower set-down trimmed into the TIMBER floor is not a slab recess (no 4.2.22
+    note); Claude's own subfloor ventilation note without the vent area gets the area added."""
+    from types import SimpleNamespace
+    from app import pipeline
+    from app.schemas import SheetKind
+    design = SimpleNamespace(floor_system="suspended timber floor, garage slab on ground",
+                             floor_description="timber floor, step-free shower", footing_system="strip footings",
+                             footing_details=[], footing_site_class_used="P")
+    sh = _sheet([], [("S1", "100 THICK GARAGE SLAB, SL82 TOP, N25"),
+                     ("J3", "140x45 F7 TP JOIST AT 350 CTRS. TRIM / SET DOWN FOR STEP-FREE SHOWER FALLS"),
+                     ("EP1", "350 WIDE x 230 ENGAGED PIER")])
+    sh.notes = ["- SUBFLOOR VENTILATION TO NCC 2022 HOUSING PROVISIONS 6.2.1: VENTS EVENLY SPACED, MAX 600 FROM CORNERS."]
+    pipeline.ncc_notes(SheetKind.FOOTINGS, sh, design)
+    joined = " ".join(sh.notes)
+    assert "4.2.22" not in joined
+    assert "2000 / 4000 / 6000 mm2" in sh.notes[0] and sum("VENTILATION" in n for n in sh.notes) == 1
+    sh = _sheet([], [("S1", "100 THICK SLAB WITH 50 SET-DOWN TO SHOWERS")])
+    pipeline.ncc_notes(SheetKind.FOOTINGS, sh, design)
+    assert any("4.2.22" in n for n in sh.notes)
