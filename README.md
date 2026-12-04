@@ -176,6 +176,8 @@ this repo. When Render asks for `ANTHROPIC_API_KEY`, paste in your key.
 | Env var | Default | Purpose |
 |---|---|---|
 | `ANTHROPIC_API_KEY` | (none, secret) | Claude API key |
+| `MAX_KEPT_JOBS` | 3 | Finished reviews kept in memory for sheet re-runs (older ones are served from disk; re-running a sheet needs the review in memory). Each review's standards PDFs are dropped when it finishes, and a failed review keeps only its draft sheets. The log prints the memory in use at the start and end of each review. |
+| `MALLOC_ARENA_MAX` | 2 (render.yaml) | Fewer memory heaps for the review threads, so freed memory goes back to the OS. |
 | `APP_PASSWORD` | (none, secret) | Shared password for the app (browser asks once; any user name). Unset = open to anyone with the address |
 | `JOBS_DIR` | `data/jobs` | Where finished reviews are saved (a persistent disk on Render) |
 | `JOBS_KEEP` | `40` | How many saved reviews to keep |

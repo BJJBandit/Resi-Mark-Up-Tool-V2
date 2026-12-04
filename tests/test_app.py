@@ -567,3 +567,33 @@ def test_plan_sheet_with_too_few_callouts_is_asked_once_more(monkeypatch):
     pipeline._make_sheet(K.WALLS, job, [], [], result)
     assert len(calls) == 2 and "only 0 callout" in calls[1]
     assert sum(e.kind == "callout" for e in result.planned[K.WALLS].elements) == 6
+
+
+def test_finished_reviews_release_their_inputs():
+    """Memory: after a review the standards' PDFs are dropped (a re-run uses the stored text and
+    the pages already picked); failed reviews drop their result and reports; only a few finished
+    reviews stay in memory."""
+    import app.main as main
+    from app.refpages import RefDoc
+    inp = pipeline.JobInput(project="", arch_pdf=b"%PDF", geotech_pdf=b"%PDF geo", wind_class=None, site_class=None,
+                            construction="", notes="", references=[RefDoc("NCC.pdf", b"%PDF big", 400)])
+    job = main.Job(project="x")
+    job.inp, job.status = inp, "done"
+    main._release_inputs(job)
+    assert inp.references[0].data == b"" and inp.geotech_pdf == b"%PDF geo" and inp.arch_pdf == b"%PDF"
+    inp.references[0].data = b"%PDF big"
+    job.status = "error"
+    main._release_inputs(job)
+    assert inp.references[0].data == b"" and inp.geotech_pdf is None and job.result is None
+    saved = dict(main.JOBS)
+    try:
+        main.JOBS.clear()
+        for i in range(6):
+            j = main.Job(project=str(i))
+            j.status = "done" if i % 2 else "error"
+            main.JOBS[f"j{i}"] = j
+        main._evict_old_jobs()
+        assert sorted(main.JOBS) == ["j1", "j3", "j4", "j5"]  # 3 finished, the last failed
+    finally:
+        main.JOBS.clear()
+        main.JOBS.update(saved)

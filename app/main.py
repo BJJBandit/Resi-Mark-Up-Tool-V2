@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import base64
 import json
+import ctypes
+import gc
 import os
 import secrets
 import threading
@@ -81,13 +83,57 @@ PAUSE_MAX_MINUTES = float(os.environ.get("PAUSE_MAX_MINUTES", "120"))
 
 
 JOBS: dict[str, Job] = {}
-MAX_KEPT_JOBS = 8  # finished reviews kept in memory (each holds its drawings and PDF)
+# Finished reviews kept in memory, for re-running a sheet (each holds its drawings and PDF; the
+# status, review and mark-up PDF are also saved on disk). The Render starter instance has 512 MB.
+MAX_KEPT_JOBS = int(os.environ.get("MAX_KEPT_JOBS", "3"))
+MAX_KEPT_FAILED = 1  # failed / stopped reviews kept (for their draft sheets)
 
 
 def _evict_old_jobs() -> None:
-    done = [k for k, j in JOBS.items() if j.status in ("done", "error", "stopped")]
-    for k in done[:-MAX_KEPT_JOBS]:
+    failed = [k for k, j in JOBS.items() if j.status in ("error", "stopped")]
+    for k in failed[:-MAX_KEPT_FAILED] if MAX_KEPT_FAILED else failed:
         JOBS.pop(k, None)
+    done = [k for k, j in JOBS.items() if j.status == "done"]
+    for k in done[:-MAX_KEPT_JOBS] if MAX_KEPT_JOBS else done:
+        JOBS.pop(k, None)
+    _free_memory()
+
+
+def _rss_mb() -> float:
+    try:
+        with open("/proc/self/status") as f:
+            for line in f:
+                if line.startswith("VmRSS:"):
+                    return int(line.split()[1]) / 1024
+    except OSError:
+        pass
+    return 0.0
+
+
+def _free_memory() -> None:
+    """Collect garbage and hand freed heap back to the OS (glibc keeps it otherwise, and the
+    instance's memory only ever grows)."""
+    gc.collect()
+    try:
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except (OSError, AttributeError):
+        pass
+
+
+def _release_inputs(job: Job) -> None:
+    """After a review: drop what a re-run doesn't need - the standards' whole PDFs (a re-run sends
+    the stored text and the pages already picked), and for a failed review everything but its
+    draft sheets."""
+    inp = job.inp
+    if inp is not None:
+        for d in getattr(inp, "references", None) or []:
+            d.data = b""
+        if job.status != "done":
+            inp.geotech_pdf = None
+            inp.previous_markup = None
+    if job.status != "done":
+        job.result = None
+    _free_memory()
 
 
 async def _read(f: UploadFile | None, name: str, limit: int = MAX_UPLOAD) -> bytes | None:
@@ -154,7 +200,7 @@ def _worker(job_id: str, inp: pipeline.JobInput) -> None:
     inp.on_result = on_result
     job.inp = inp
     job.options = pipeline.options_used(inp)
-    print(f"[job] {job_id} options: {', '.join(job.options) or 'none'}", flush=True)
+    print(f"[job] {job_id} options: {', '.join(job.options) or 'none'} - memory {_rss_mb():.0f} MB", flush=True)
     try:
         job.result = pipeline.run(inp, progress)
         job.status = "done"
@@ -167,6 +213,10 @@ def _worker(job_id: str, inp: pipeline.JobInput) -> None:
         traceback.print_exc()
         job.status = "error"
         job.error = str(e)
+    finally:
+        _release_inputs(job)
+        _evict_old_jobs()
+        print(f"[job] {job_id} {job.status} - memory {_rss_mb():.0f} MB, {len(JOBS)} review(s) in memory", flush=True)
 
 
 def _rerun_worker(job_id: str, kind: SheetKind, change: str) -> None:
@@ -186,6 +236,7 @@ def _rerun_worker(job_id: str, kind: SheetKind, change: str) -> None:
         job.status = "done"
         _save(job_id, job)
         job.lock.release()
+        _free_memory()
 
 
 @app.post("/jobs/{job_id}/sheets/{kind}")

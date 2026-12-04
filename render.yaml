@@ -43,6 +43,12 @@ services:
         value: "30"
       - key: PYTHON_VERSION
         value: 3.13.1
+      # Memory (starter instance: 512 MB): fewer glibc heaps for the review threads, so freed
+      # memory goes back to the OS; finished reviews kept in memory for sheet re-runs.
+      - key: MALLOC_ARENA_MAX
+        value: "2"
+      - key: MAX_KEPT_JOBS
+        value: "3"
       # Reasoning depth for each Claude call: low | medium | high | xhigh | max
       - key: ANTHROPIC_EFFORT
         value: high
