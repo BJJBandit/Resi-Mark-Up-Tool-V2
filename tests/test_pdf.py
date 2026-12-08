@@ -962,3 +962,35 @@ def test_ncc_notes_from_markup_69():
     sh = _sheet([], [("S1", "100 THICK SLAB WITH 50 SET-DOWN TO SHOWERS")])
     pipeline.ncc_notes(SheetKind.FOOTINGS, sh, design)
     assert any("4.2.22" in n for n in sh.notes)
+
+
+def test_piers_merged_and_paired_job_70():
+    """Mark-up 70: a BP1 drawn 250 mm beside a deck column's P1 on the same deck bearer is merged into
+    the column's pad; the BP1s under the north ramp stringer are set in pairs with the columns / piers
+    under the south one; a stringer pier 420 mm from a base-wall P1 is named as a clash."""
+    import pymupdf
+    from app import pdf as P
+    from app.schemas import Element, Point
+    pg = pymupdf.open().new_page(width=1190, height=842)
+
+    def col(x, y):
+        return Element(kind="column", tag="C1", start=Point(x=x / 1190, y=y / 842), end=Point(x=x / 1190, y=y / 842), text="")
+
+    els = [_el("member", "DB1", 269, 250, 269, 518), _el("member", "ST1", 269, 482, 590, 482),
+           _el("member", "ST1", 269, 518, 590, 518), _el("member", "SF1", 380, 470, 600, 470),
+           col(269, 475), _el("pier", "P1", 269, 475), _el("pier", "BP1", 269, 482), _el("pier", "BP1", 269, 453),
+           col(386, 518), _el("pier", "P1", 386, 518), _el("pier", "BP1", 394, 482),
+           col(580, 518), _el("pier", "P1", 580, 518), _el("pier", "BP1", 590, 482),
+           _el("pier", "P1", 470, 470)]
+    sh = _sheet(els, [("BP1", "230x230 BRICK PIER ON P1"), ("P1", "450 DIA BORED PIER")])
+    out = P._pier_clashes(sh, pg, 100, "FOOTINGS")
+    piers = sorted((round(e.start.x * 1190), round(e.start.y * 842), e.tag) for e in sh.elements if e.kind == "pier")
+    assert (269, 482, "BP1") not in piers and (269, 475, "P1") in piers and (269, 453, "BP1") in piers
+    assert (386, 482, "BP1") in piers and (580, 482, "BP1") in piers  # paired with the south columns
+    assert any("merged" in o and "BP1 247 mm from P1" in o for o in out)
+    assert any("pair up" in o for o in out)
+    assert not any("clash" in o for o in out)  # base-wall P1 at 470 is clear of the stringer piers
+    sh.elements.append(_el("pier", "P1", 390, 470))  # a base-wall pier right beside the stringer pier
+    sh.elements.append(_el("member", "SF1", 380, 470, 600, 470))
+    out = P._pier_clashes(sh, pg, 100, "FOOTINGS")
+    assert any("clash" in o and ("BP1 / P1" in o or "P1 / BP1" in o) for o in out), out
