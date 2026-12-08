@@ -1518,6 +1518,9 @@ class SheetMeta:
     # Column positions from the master sheet (footings first), put on every other sheet drawn
     # on the same page: (page index, [column elements], master sheet title) or None.
     columns: object = None
+    # Columns / double studs the master sheet does not show, shared by the wall and roof sheets
+    # (the union of both, the wall sheet's position kept where they agree): same form as columns.
+    wall_columns: object = None
     presnapped: set = dataclasses.field(default_factory=set)  # sheet kinds already snapped
     # The separate footing sheet's strip footings / edge beams (snapped), for the separate floor
     # sheet's bearer check: (page index, [elements]) or None.
@@ -2580,6 +2583,117 @@ def _columns_and_pads(sheet: MarkupSheet, page: pymupdf.Page, title: str, reach:
     return out
 
 
+PIER_CLEAR_MM = float(os.environ.get("PIER_CLEAR_MM", "600"))  # 450 dia piers closer than this overlap / clash
+PIER_PAIR_MM = 600.0  # piers under parallel stringers / bearers this close along are set in pairs
+
+
+def _pier_rank(e: Element, cols: list[pymupdf.Point], p: pymupdf.Point) -> int:
+    """Which of two clashing piers to keep: a column's pad, then a bored pier (P), then a brick pier."""
+    if any(abs(p - c) <= 1.0 for c in cols):
+        return 0
+    return 1 if _prefix(e.tag) == "P" else 2
+
+
+def _pier_clashes(sheet: MarkupSheet, page: pymupdf.Page, scale: int | None, title: str) -> list[str]:
+    """Piers as one consistent set (footing sheets): two piers closer than PIER_CLEAR_MM (450 dia
+    holes overlapping) under the same member - a brick pier beside a column's pad, a bearer pier
+    beside the column it is bolted to - become one (the column's pad, else the bored pier, is kept
+    and the member bears on it); piers under two parallel stringers / deck bearers are set in
+    pairs across them (the joists span between); clashing piers under different members are named."""
+    if not scale:
+        return []
+    w, h = page.rect.width, page.rect.height
+    per_mm = 72 / 25.4 / scale
+    clear, pair = PIER_CLEAR_MM * per_mm, PIER_PAIR_MM * per_mm
+
+    def P_(e):
+        return pymupdf.Point(e.start.x * w, e.start.y * h)
+
+    cols = [P_(e) for e in sheet.elements if e.kind == "column"]
+    members = [(pts_of(e, w, h), e) for e in sheet.elements
+               if e.kind == "member" and _prefix(e.tag) in ("B", "DB", "ST", "VB", "SF", "EB", "IB", "LD")]
+
+    def on(p, seg, tol=3.0):
+        a, b = seg
+        u = b - a
+        L2 = u.x * u.x + u.y * u.y
+        if L2 < 1:
+            return False
+        t = max(0.0, min(1.0, ((p - a).x * u.x + (p - a).y * u.y) / L2))
+        return abs(p - (a + u * t)) <= tol
+
+    def carriers(p):
+        return {id(e) for seg, e in members if on(p, seg)}
+
+    # Piers in pairs across parallel stringers / deck bearers (the ramp / deck joists span between them).
+    lines = [(seg, e) for seg, e in members if _prefix(e.tag) in ("ST", "DB")]
+    paired = 0
+    for a in range(len(lines)):
+        for b in range(a + 1, len(lines)):
+            (a0, a1), _ = lines[a]
+            (b0, b1), _ = lines[b]
+            ua, ub = a1 - a0, b1 - b0
+            if abs(ua) < 1 or abs(ub) < 1:
+                continue
+            ua, ub = ua / abs(ua), ub / abs(ub)
+            if abs(abs(ua.x * ub.x + ua.y * ub.y) - 1) > 0.02:
+                continue  # not parallel
+            gap = abs((b0 - a0).x * -ua.y + (b0 - a0).y * ua.x)
+            if gap > 3000 * per_mm or gap < 100 * per_mm:
+                continue
+            along = (lambda p: p.x) if abs(ua.x) > abs(ua.y) else (lambda p: p.y)
+            on_a = [k for k, e in enumerate(sheet.elements) if e.kind == "pier" and on(P_(e), (a0, a1))]
+            on_b = [k for k, e in enumerate(sheet.elements) if e.kind == "pier" and on(P_(e), (b0, b1))]
+            for ka in on_a:
+                pa = P_(sheet.elements[ka])
+                near = [(abs(along(P_(sheet.elements[kb])) - along(pa)), kb) for kb in on_b]
+                near = [x for x in near if 0.5 < x[0] <= pair]
+                if not near:
+                    continue
+                _, kb = min(near)
+                pb = P_(sheet.elements[kb])
+                ra, rb = _pier_rank(sheet.elements[ka], cols, pa), _pier_rank(sheet.elements[kb], cols, pb)
+                if ra == 0 and rb == 0:
+                    continue  # two columns: both stay
+                fixed, move = (pa, kb) if ra <= rb else (pb, ka)
+                q = P_(sheet.elements[move])
+                q = pymupdf.Point(along(fixed), q.y) if abs(ua.x) > abs(ua.y) else pymupdf.Point(q.x, along(fixed))
+                sheet.elements[move] = sheet.elements[move].model_copy(
+                    update={"start": Point(x=q.x / w, y=q.y / h), "end": Point(x=q.x / w, y=q.y / h)})
+                paired += 1
+    piers = [k for k, e in enumerate(sheet.elements) if e.kind == "pier" and _prefix(e.tag) in ("P", "BP")]
+    drop, merged, clash = set(), [], []
+    for i, k in enumerate(piers):
+        for j in piers[i + 1:]:
+            if k in drop or j in drop:
+                continue
+            ek, ej = sheet.elements[k], sheet.elements[j]
+            pk, pj = P_(ek), P_(ej)
+            d = abs(pk - pj)
+            if d >= clear:
+                continue
+            keep, lose = (k, j) if _pier_rank(ek, cols, pk) <= _pier_rank(ej, cols, pj) else (j, k)
+            ck, cl = carriers(P_(sheet.elements[keep])), carriers(P_(sheet.elements[lose]))
+            if d <= 1.0 or (cl and cl & ck) or (not cl):
+                drop.add(lose)
+                merged.append(f"{sheet.elements[lose].tag.strip()} {d / per_mm:.0f} mm from "
+                              f"{sheet.elements[keep].tag.strip()}")
+            else:
+                clash.append(f"{ek.tag.strip()} / {ej.tag.strip()} {d / per_mm:.0f} mm apart")
+    if drop:
+        sheet.elements = [e for k, e in enumerate(sheet.elements) if k not in drop]
+    out = []
+    if merged:
+        out.append(f"{title}: overlapping piers merged ({len(merged)}): {', '.join(merged[:8])} - the member "
+                   "bears on the pier kept (a column's pad first)")
+    if paired:
+        out.append(f"{title}: {paired} pier(s) moved to pair up across parallel stringers / deck bearers")
+    if clash:
+        out.append(f"{title}: piers closer than {PIER_CLEAR_MM:.0f} under different members (450 dia holes "
+                   f"clash): {', '.join(clash[:8])} - combine into one pad or move one, check")
+    return out
+
+
 def pts_of(e: Element, w: float, h: float) -> tuple[pymupdf.Point, pymupdf.Point]:
     return pymupdf.Point(e.start.x * w, e.start.y * h), pymupdf.Point(e.end.x * w, e.end.y * h)
 
@@ -2951,6 +3065,29 @@ def _sync_columns(sheet: MarkupSheet, idx: int, master, title: str) -> list[str]
             "shows them in the same place - check"]
 
 
+STUD_SAME_MM = 300  # wall / roof sheet columns closer than this are one column
+
+
+def _union_columns(pairs, page: pymupdf.Page, scale: int | None, skip: set) -> list:
+    """One set of columns / double studs for the wall and roof sheets: every column on either
+    sheet whose tag is not in `skip` (the master sheet's tags), a roof one dropped when a column
+    with the same tag is already within 300 mm on the wall sheet. `pairs` = [(sheet, title)],
+    wall sheet first."""
+    w, h = page.rect.width, page.rect.height
+    tol = STUD_SAME_MM * mm_to_pt(1, scale) if scale else 0.02 * max(w, h)
+    out: list = []
+    for sheet, _ in pairs:
+        for e in sheet.elements:
+            if e.kind != "column" or e.tag.strip().upper() in skip:
+                continue
+            t = e.tag.strip().upper()
+            if any(o.tag.strip().upper() == t
+                   and math.hypot((o.start.x - e.start.x) * w, (o.start.y - e.start.y) * h) <= tol for o in out):
+                continue
+            out.append(e)
+    return [c.model_copy(deep=True) for c in out]
+
+
 _CALC_SPAN = re.compile(r"\bSPANS?\s+(?:OF\s+|ABOUT\s+|UP\s+TO\s+)?(\d+(?:\.\d+)?)\s*(M|MM)\b", re.I)
 
 
@@ -3318,13 +3455,28 @@ def _markup_sheet(out, src, meta: SheetMeta, kind: SheetKind, sheet: MarkupSheet
             warnings.append(f"{dwg_no}: bored piers not matched to the engaged piers ({e})")
         try:  # the master sheet's columns first, then this sheet's beams / pads to them
             warnings += _sync_columns(sheet, idx, meta.columns, SHEET_TITLES[kind])
+            if kind in (SheetKind.WALLS, SheetKind.ROOF) and meta.wall_columns:
+                wi, wc, wt = meta.wall_columns
+                warnings += _sync_columns(sheet, idx, (wi, wc, "wall and roof sheets"), SHEET_TITLES[kind])
+                # a tag only the other sheet has: added here too (union)
+                have = {e.tag.strip().upper() for e in sheet.elements if e.kind == "column"}
+                extra = [c.model_copy(deep=True) for c in wc if c.tag.strip().upper() not in have]
+                if wi == idx and extra:
+                    sheet.elements += extra
+                    warnings.append(f"{SHEET_TITLES[kind]}: {', '.join(sorted({c.tag for c in extra}))} added as on "
+                                    "the other wall / roof sheet so both show the same columns / double studs - check")
         except Exception as e:
             warnings.append(f"{dwg_no}: columns not matched to the other sheets ({e})")
         try:
-            synced = bool(meta.columns) and meta.columns[0] == idx and meta.columns[2] != SHEET_TITLES[kind]
+            synced = (bool(meta.columns) and meta.columns[0] == idx and meta.columns[2] != SHEET_TITLES[kind]) \
+                or (kind in (SheetKind.WALLS, SheetKind.ROOF) and bool(meta.wall_columns) and meta.wall_columns[0] == idx)
             warnings += _columns_and_pads(sheet, src[idx], SHEET_TITLES[kind], move_columns=not synced)
         except Exception as e:
             warnings.append(f"{dwg_no}: columns / beams not lined up ({e})")
+        try:
+            warnings += _pier_clashes(sheet, src[idx], drawing_scale(src[idx])[0], SHEET_TITLES[kind])
+        except Exception as e:
+            warnings.append(f"{dwg_no}: overlapping piers not checked ({e})")
     try:
         scale_ = drawing_scale(src[idx])[0]
         warnings += _spacing_check(sheet, src[idx], scale_, SHEET_TITLES[kind])
@@ -3710,6 +3862,24 @@ def _build_markup_pdf(
         except Exception as e:
             warnings.append(f"{SHEET_TITLES[mk]}: columns not matched across the sheets ({e})")
         break
+    # Columns / double studs the master sheet lacks: one set for the wall and roof sheets (union),
+    # each sheet snapped first.
+    pair = [(sheets[k], k) for k in (SheetKind.WALLS, SheetKind.ROOF) if k in sheets]
+    if len(pair) == 2:
+        pidx = {min(max(s.source_page_number, 1), src.page_count) - 1 for s, _ in pair}
+        if len(pidx) == 1:
+            pi = pidx.pop()
+            try:
+                for s, k in pair:
+                    if k not in meta.presnapped:
+                        warnings += _snap_to_drawing(src[pi], s, SHEET_TITLES[k])
+                        meta.presnapped.add(k)
+                skip = {c.tag.strip().upper() for c in meta.columns[1]} if meta.columns and meta.columns[0] == pi else set()
+                u = _union_columns([(s, SHEET_TITLES[k]) for s, k in pair], src[pi], drawing_scale(src[pi])[0], skip)
+                if u:
+                    meta.wall_columns = (pi, u, "wall and roof sheets")
+            except Exception as e:
+                warnings.append(f"double studs / columns not matched between the wall and roof sheets ({e})")
     # Openings and point loads on the walls above (NCC 5.2.6: engaged piers under each side of every
     # opening and under concentrated roof loads): the wall sheet snapped first, its lintel ends and
     # double studs / columns kept for the footing sheet on the same page.
@@ -3723,6 +3893,9 @@ def _build_markup_pdf(
             # Office practice: opening sides are covered by the base-wall note, so only the point
             # loads (columns on the wall) get a drawn engaged pier.
             pts = [e.start for e in ws.elements if e.kind == "column"]
+            if meta.wall_columns and meta.wall_columns[0] == widx:  # the roof sheet's double studs too
+                pts += [c.start for c in meta.wall_columns[1]
+                        if not any(abs(c.start.x - p.x) < 1e-4 and abs(c.start.y - p.y) < 1e-4 for p in pts)]
             meta.wall_points = (widx, pts)
         except Exception as e:
             warnings.append(f"{SHEET_TITLES[SheetKind.WALLS]}: openings not carried to the footing sheet ({e})")
