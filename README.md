@@ -614,6 +614,9 @@ hold even if Claude slips:
   stud) and both sheets show the full set. Piers closer than 600 under the same member are
   merged (column pad, then P, then BP kept), piers on parallel stringers / deck bearers within
   600 along are set in pairs, and piers closer than 600 under different members are warned.
+  A pier whose hole cuts into a strip footing it does not sit on (a stringer pier right beside
+  the base wall) is warned. Brick piers 'ON P1' are drawn with P1's hole size. The master
+  sheet's columns are not moved again after they are copied, so every sheet matches exactly.
 - **Joist and rafter arrows run across the members** (house style): each joist / rafter group
   is one representative member drawn along its span plus a double arrow drawn
   PERPENDICULAR to it, across the area where it repeats at its spacing. An arrow Claude

@@ -1015,3 +1015,19 @@ def test_double_studs_match_on_wall_and_roof_job_70():
         ds = sorted((round(e.start.x * 1190), round(e.start.y * 842)) for e in sh.elements if e.tag == "DS")
         assert ds == want
     assert any(e.tag == "C1" for e in roof.elements)  # master-sheet columns left to the master sync
+
+
+def test_pier_hole_cutting_strip_footing_is_named():
+    """McRobies / Saw Mill: a ramp / stair stringer run 225 mm beside the base wall puts its piers'
+    holes into the 450 wide strip footing; a pier on the footing, or one clear of it, is not named."""
+    import pymupdf
+    from app import pdf as P
+    pg = pymupdf.open().new_page(width=1190, height=842)
+    # 1:100 -> 1 mm = 0.02835 pt; 225 mm = 6.4 pt, 900 mm = 25.5 pt
+    els = [_el("member", "SF1", 380, 470, 700, 470), _el("member", "ST1", 380, 476.4, 650, 476.4),
+           _el("pier", "BP1", 420, 476.4), _el("pier", "P1", 500, 470), _el("pier", "BP1", 600, 495.5)]
+    sh = _sheet(els, [("SF1", "450W x 450 DEEP STRIP FOOTING"), ("P1", "600 DIA BORED PIER"),
+                      ("BP1", "230x230 BRICK PIER ON P1")])
+    out = P._pier_clashes(sh, pg, 100, "FOOTINGS")
+    cut = [o for o in out if "cut into the strip footing" in o]
+    assert cut and "(1)" in cut[0] and "BP1 226 mm from SF1" in cut[0], out
