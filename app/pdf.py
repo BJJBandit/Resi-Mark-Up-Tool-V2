@@ -1518,6 +1518,9 @@ class SheetMeta:
     # Column positions from the master sheet (footings first), put on every other sheet drawn
     # on the same page: (page index, [column elements], master sheet title) or None.
     columns: object = None
+    # Columns / double studs the master sheet does not show, shared by the wall and roof sheets
+    # (the union of both, the wall sheet's position kept where they agree): same form as columns.
+    wall_columns: object = None
     presnapped: set = dataclasses.field(default_factory=set)  # sheet kinds already snapped
     # The separate footing sheet's strip footings / edge beams (snapped), for the separate floor
     # sheet's bearer check: (page index, [elements]) or None.
@@ -3062,6 +3065,29 @@ def _sync_columns(sheet: MarkupSheet, idx: int, master, title: str) -> list[str]
             "shows them in the same place - check"]
 
 
+STUD_SAME_MM = 300  # wall / roof sheet columns closer than this are one column
+
+
+def _union_columns(pairs, page: pymupdf.Page, scale: int | None, skip: set) -> list:
+    """One set of columns / double studs for the wall and roof sheets: every column on either
+    sheet whose tag is not in `skip` (the master sheet's tags), a roof one dropped when a column
+    with the same tag is already within 300 mm on the wall sheet. `pairs` = [(sheet, title)],
+    wall sheet first."""
+    w, h = page.rect.width, page.rect.height
+    tol = STUD_SAME_MM * mm_to_pt(1, scale) if scale else 0.02 * max(w, h)
+    out: list = []
+    for sheet, _ in pairs:
+        for e in sheet.elements:
+            if e.kind != "column" or e.tag.strip().upper() in skip:
+                continue
+            t = e.tag.strip().upper()
+            if any(o.tag.strip().upper() == t
+                   and math.hypot((o.start.x - e.start.x) * w, (o.start.y - e.start.y) * h) <= tol for o in out):
+                continue
+            out.append(e)
+    return [c.model_copy(deep=True) for c in out]
+
+
 _CALC_SPAN = re.compile(r"\bSPANS?\s+(?:OF\s+|ABOUT\s+|UP\s+TO\s+)?(\d+(?:\.\d+)?)\s*(M|MM)\b", re.I)
 
 
@@ -3429,10 +3455,21 @@ def _markup_sheet(out, src, meta: SheetMeta, kind: SheetKind, sheet: MarkupSheet
             warnings.append(f"{dwg_no}: bored piers not matched to the engaged piers ({e})")
         try:  # the master sheet's columns first, then this sheet's beams / pads to them
             warnings += _sync_columns(sheet, idx, meta.columns, SHEET_TITLES[kind])
+            if kind in (SheetKind.WALLS, SheetKind.ROOF) and meta.wall_columns:
+                wi, wc, wt = meta.wall_columns
+                warnings += _sync_columns(sheet, idx, (wi, wc, "wall and roof sheets"), SHEET_TITLES[kind])
+                # a tag only the other sheet has: added here too (union)
+                have = {e.tag.strip().upper() for e in sheet.elements if e.kind == "column"}
+                extra = [c.model_copy(deep=True) for c in wc if c.tag.strip().upper() not in have]
+                if wi == idx and extra:
+                    sheet.elements += extra
+                    warnings.append(f"{SHEET_TITLES[kind]}: {', '.join(sorted({c.tag for c in extra}))} added as on "
+                                    "the other wall / roof sheet so both show the same columns / double studs - check")
         except Exception as e:
             warnings.append(f"{dwg_no}: columns not matched to the other sheets ({e})")
         try:
-            synced = bool(meta.columns) and meta.columns[0] == idx and meta.columns[2] != SHEET_TITLES[kind]
+            synced = (bool(meta.columns) and meta.columns[0] == idx and meta.columns[2] != SHEET_TITLES[kind]) \
+                or (kind in (SheetKind.WALLS, SheetKind.ROOF) and bool(meta.wall_columns) and meta.wall_columns[0] == idx)
             warnings += _columns_and_pads(sheet, src[idx], SHEET_TITLES[kind], move_columns=not synced)
         except Exception as e:
             warnings.append(f"{dwg_no}: columns / beams not lined up ({e})")
@@ -3825,6 +3862,24 @@ def _build_markup_pdf(
         except Exception as e:
             warnings.append(f"{SHEET_TITLES[mk]}: columns not matched across the sheets ({e})")
         break
+    # Columns / double studs the master sheet lacks: one set for the wall and roof sheets (union),
+    # each sheet snapped first.
+    pair = [(sheets[k], k) for k in (SheetKind.WALLS, SheetKind.ROOF) if k in sheets]
+    if len(pair) == 2:
+        pidx = {min(max(s.source_page_number, 1), src.page_count) - 1 for s, _ in pair}
+        if len(pidx) == 1:
+            pi = pidx.pop()
+            try:
+                for s, k in pair:
+                    if k not in meta.presnapped:
+                        warnings += _snap_to_drawing(src[pi], s, SHEET_TITLES[k])
+                        meta.presnapped.add(k)
+                skip = {c.tag.strip().upper() for c in meta.columns[1]} if meta.columns and meta.columns[0] == pi else set()
+                u = _union_columns([(s, SHEET_TITLES[k]) for s, k in pair], src[pi], drawing_scale(src[pi])[0], skip)
+                if u:
+                    meta.wall_columns = (pi, u, "wall and roof sheets")
+            except Exception as e:
+                warnings.append(f"double studs / columns not matched between the wall and roof sheets ({e})")
     # Openings and point loads on the walls above (NCC 5.2.6: engaged piers under each side of every
     # opening and under concentrated roof loads): the wall sheet snapped first, its lintel ends and
     # double studs / columns kept for the footing sheet on the same page.
@@ -3838,6 +3893,9 @@ def _build_markup_pdf(
             # Office practice: opening sides are covered by the base-wall note, so only the point
             # loads (columns on the wall) get a drawn engaged pier.
             pts = [e.start for e in ws.elements if e.kind == "column"]
+            if meta.wall_columns and meta.wall_columns[0] == widx:  # the roof sheet's double studs too
+                pts += [c.start for c in meta.wall_columns[1]
+                        if not any(abs(c.start.x - p.x) < 1e-4 and abs(c.start.y - p.y) < 1e-4 for p in pts)]
             meta.wall_points = (widx, pts)
         except Exception as e:
             warnings.append(f"{SHEET_TITLES[SheetKind.WALLS]}: openings not carried to the footing sheet ({e})")

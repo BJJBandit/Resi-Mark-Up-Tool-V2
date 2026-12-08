@@ -608,6 +608,12 @@ hold even if Claude slips:
   the nearest member (bearer, beam, edge beam, verandah beam ...) or wall line within 6 pt,
   keeping their spacing along it. Points with nothing nearby stay put. Runs last, after
   the members have snapped.
+- **Piers and columns match on every sheet**: columns are placed as on the first plan sheet
+  that has them (footings first). Double studs / columns that sheet lacks are pooled from the
+  wall and roof sheets (a roof one within 300 mm of the wall one with the same tag is the same
+  stud) and both sheets show the full set. Piers closer than 600 under the same member are
+  merged (column pad, then P, then BP kept), piers on parallel stringers / deck bearers within
+  600 along are set in pairs, and piers closer than 600 under different members are warned.
 - **Joist and rafter arrows run across the members** (house style): each joist / rafter group
   is one representative member drawn along its span plus a double arrow drawn
   PERPENDICULAR to it, across the area where it repeats at its spacing. An arrow Claude

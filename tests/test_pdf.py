@@ -994,3 +994,24 @@ def test_piers_merged_and_paired_job_70():
     sh.elements.append(_el("member", "SF1", 380, 470, 600, 470))
     out = P._pier_clashes(sh, pg, 100, "FOOTINGS")
     assert any("clash" in o and ("BP1 / P1" in o or "P1 / BP1" in o) for o in out), out
+
+
+def test_double_studs_match_on_wall_and_roof_job_70():
+    """Mark-up 70: the wall sheet had DS at (386,342) and (386,475), the roof sheet at (269,250),
+    (388,475) and (580,475). Both sheets now show the same four: the roof's (388,475) is the wall's
+    (386,475), the others are added to the sheet that lacked them."""
+    import pymupdf
+    from app import pdf as P
+    pg = pymupdf.open().new_page(width=1190, height=842)
+    wall = _sheet([_el("column", "DS", 386, 342), _el("column", "DS", 386, 475)])
+    roof = _sheet([_el("column", "DS", 269, 250), _el("column", "DS", 388, 475), _el("column", "DS", 580, 475),
+                   _el("column", "C1", 269, 522)])
+    u = P._union_columns([(wall, "WALL"), (roof, "ROOF")], pg, 100, {"C1"})
+    want = [(269, 250), (386, 342), (386, 475), (580, 475)]
+    assert sorted((round(c.start.x * 1190), round(c.start.y * 842)) for c in u) == want
+    for sh, t in ((wall, "WALL"), (roof, "ROOF")):
+        out = P._sync_columns(sh, 0, (0, u, "wall and roof sheets"), t)
+        assert out and "wall and roof sheets" in out[0]
+        ds = sorted((round(e.start.x * 1190), round(e.start.y * 842)) for e in sh.elements if e.tag == "DS")
+        assert ds == want
+    assert any(e.tag == "C1" for e in roof.elements)  # master-sheet columns left to the master sync
