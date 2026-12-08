@@ -803,6 +803,7 @@ _DIA = re.compile(r"(\d{3,4})\s*(?:MM\s*)?(?:DIA\b|DIAM|Ø)", re.I)
 _SQUARE = re.compile(r"(\d{2,3})\s*[xX×]\s*(\d{2,3})(?=\s*(?:[xX×]\s*[\d.]+\s*)?(?:SHS|RHS|CHS|POST|BRICK|MASONRY|BLOCK|COLUMN|PIER|F\d|TP|HW|MGP|LVL|GALV))", re.I)
 _SHS = re.compile(r"(\d{2,3})\s*[xX×]\s*\d{1,2}(?:\.\d)?\s*(?:SHS|CHS|RHS)", re.I)
 PIER_DEFAULT_MM = 450.0
+_ON_PIER = re.compile(r"\bON\s+(P\d+)\b", re.I)
 
 
 def _sizes(text: str) -> tuple[float | None, float | None]:
@@ -1275,6 +1276,10 @@ def _draw_element(page: pymupdf.Page, e: Element, m: PlanMap) -> None:
         _engaged_pier(page, e, a, m)
     elif e.kind == "pier":
         dia, side = _sizes(f"{e.text} {m.spec(e.tag)}")
+        if dia is None:  # 'BP1 230x230 BRICK PIER ON P1': the hole is P1's (600 dia on rock jobs)
+            on_ = _ON_PIER.search(f"{e.text} {m.spec(e.tag)}")
+            if on_ and on_.group(1).upper() != e.tag.strip().upper():
+                dia = _sizes(m.spec(on_.group(1).upper()))[0]
         r = _scaled(m, (dia or PIER_DEFAULT_MM) / 2, 6.0, 2.5, 16.0)
         _circle = page.add_circle_annot(pymupdf.Rect(a.x - r, a.y - r, a.x + r, a.y + r))
         _circle.set_border(width=1, dashes=[2, 2])
@@ -2682,7 +2687,44 @@ def _pier_clashes(sheet: MarkupSheet, page: pymupdf.Page, scale: int | None, tit
                 clash.append(f"{ek.tag.strip()} / {ej.tag.strip()} {d / per_mm:.0f} mm apart")
     if drop:
         sheet.elements = [e for k, e in enumerate(sheet.elements) if k not in drop]
+    # A pier beside a strip footing it does not sit on (a stringer / bearer pier next to the base
+    # wall): its hole cuts into the footing.
+    specs = {s_.tag.strip().upper(): s_.text for s_ in sheet.schedule}
+
+    def dia_mm(e):
+        t = f"{e.text} {specs.get(e.tag.strip().upper(), '')}"
+        d_ = _sizes(t)[0]
+        on_ = _ON_PIER.search(t)
+        if d_ is None and on_:
+            d_ = _sizes(specs.get(on_.group(1).upper(), ""))[0]
+        return d_ or PIER_DEFAULT_MM
+
+    strips = []
+    for seg, e in members:
+        if _prefix(e.tag) in ("SF", "EB"):
+            m_ = _WIDTH.search(f"{e.text} {specs.get(e.tag.strip().upper(), '')}")
+            strips.append((seg, e.tag.strip(), float(m_.group(1)) if m_ else 450.0))
+    cut = []
+    for e in sheet.elements:
+        if e.kind != "pier" or _prefix(e.tag) not in ("P", "BP"):
+            continue
+        p = P_(e)
+        if any(on(p, seg) for seg, _, _ in strips):
+            continue
+        for (a, b), tag, width in strips:
+            u = b - a
+            L2 = u.x * u.x + u.y * u.y
+            if L2 < 1:
+                continue
+            t = max(0.0, min(1.0, ((p - a).x * u.x + (p - a).y * u.y) / L2))
+            d = abs(p - (a + u * t)) / per_mm
+            if d < dia_mm(e) / 2 + width / 2:
+                cut.append(f"{e.tag.strip()} {d:.0f} mm from {tag}")
+                break
     out = []
+    if cut:
+        out.append(f"{title}: pier hole(s) cut into the strip footing beside them ({len(cut)}): {', '.join(cut[:8])} "
+                   "- sit the member on the base wall / strip footing (pier dropped) or move the pier clear, check")
     if merged:
         out.append(f"{title}: overlapping piers merged ({len(merged)}): {', '.join(merged[:8])} - the member "
                    "bears on the pier kept (a column's pad first)")
@@ -3468,7 +3510,9 @@ def _markup_sheet(out, src, meta: SheetMeta, kind: SheetKind, sheet: MarkupSheet
         except Exception as e:
             warnings.append(f"{dwg_no}: columns not matched to the other sheets ({e})")
         try:
-            synced = (bool(meta.columns) and meta.columns[0] == idx and meta.columns[2] != SHEET_TITLES[kind]) \
+            # the master sheet's columns were lined up before they were copied: kept where they are,
+            # so every sheet shows them in the same place
+            synced = (bool(meta.columns) and meta.columns[0] == idx) \
                 or (kind in (SheetKind.WALLS, SheetKind.ROOF) and bool(meta.wall_columns) and meta.wall_columns[0] == idx)
             warnings += _columns_and_pads(sheet, src[idx], SHEET_TITLES[kind], move_columns=not synced)
         except Exception as e:
