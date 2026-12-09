@@ -1211,3 +1211,29 @@ def test_base_wall_height_against_ncc_5_2_6():
     w = office_checks.base_wall_height(sheet("BRICK BASE WALL UP TO ABOUT 2.55 M HIGH AT NE CORNER."), t)
     assert w and "by the engineer" in w[0]
 
+
+
+def test_bracing_on_external_wall_goes_on_the_inside_face():
+    """Saw Mill: h(b) panels Claude drew outside the Bed 1 wing's walls are put on the inside face;
+    on an internal wall (building both sides) the panel keeps the side it was drawn on."""
+    from app.snap import Geometry, snap_bracing
+    doc = pymupdf.open()
+    page = doc.new_page(width=600, height=600)
+    sh = page.new_shape()
+    for y in (100, 103.3):  # north wall, outside above (y < 100)
+        sh.draw_line((100, y), (400, y))
+    for x in (300, 302.3):  # internal wall
+        sh.draw_line((x, 103.3), (x, 300))
+    sh.finish(color=(0, 0, 0), width=0.5)
+    sh.commit()
+    geo = Geometry(page)
+
+    def inside(p):  # the building: 100-400 x 100-400
+        return 100 <= p.x <= 400 and 100 <= p.y <= 400
+
+    r = snap_bracing(geo, pymupdf.Point(150, 96), pymupdf.Point(200, 96), 50, inside)  # drawn outside
+    assert r is not None and r[0].y > 101.65  # moved to the inside face
+    r = snap_bracing(geo, pymupdf.Point(304.5, 150), pymupdf.Point(304.5, 200), 50, inside)
+    assert r is not None and r[0].x > 301.15  # internal wall: kept on the side drawn
+    r = snap_bracing(geo, pymupdf.Point(297.5, 150), pymupdf.Point(297.5, 200), 50, inside)
+    assert r is not None and r[0].x < 301.15

@@ -1773,10 +1773,12 @@ def _bearer_grid(sheet: MarkupSheet, page: pymupdf.Page, scale: int | None, titl
     per_mm = mm_to_pt(1, scale)
     specs = {s.tag.strip().upper(): s.text for s in sheet.schedule}
     out = []
+    # only bearers with scheduled centres (B1 'AT MAX 1800 CTRS'), not a deck / landing bearer (B2)
+    spaced = {t for t, x in specs.items() if re.fullmatch(r"B\d+", t) and _CTRS.search(x)}
     for horiz in (True, False):
         rows = []
         for k, e in enumerate(sheet.elements):
-            if e.kind != "member" or not re.fullmatch(r"B\d+", e.tag.strip().upper()):
+            if e.kind != "member" or e.tag.strip().upper() not in spaced:
                 continue
             a, b = pts_of(e, w, h)
             if (abs(b.x - a.x) >= abs(b.y - a.y)) != horiz:
@@ -1983,10 +1985,15 @@ def _snap_to_drawing(src_page: pymupdf.Page, sheet: MarkupSheet, title: str) -> 
             warnings.append(f"{title}: drawing scale not found, so bracing panels keep the lengths Claude "
                             "drew; check them against their tags")
         not_on_wall, problems = [], []
+        try:
+            fp_b = Footprint(geo)
+            in_b = (lambda pt: fp_b.contains(pt, tol=0)) if fp_b.ok else None
+        except Exception:
+            in_b = None
         for i in bracing:
             e = sheet.elements[i]
             mm = bracing_length_mm(e.tag)
-            r = snap_bracing(geo, *pts(e), mm_to_pt(mm, scale) if mm and scale else None)
+            r = snap_bracing(geo, *pts(e), mm_to_pt(mm, scale) if mm and scale else None, in_b)
             if r is None:
                 not_on_wall.append(e.tag or "bracing")
                 continue
@@ -3561,7 +3568,8 @@ def _contain(geo: Geometry, sheet: MarkupSheet, lintels: list[int], bracing: lis
             if scale is None:
                 scale, _ = drawing_scale(src_page, geo)
             mm = bracing_length_mm(e.tag)
-            s = snap_bracing(geo, *r, mm_to_pt(mm, scale) if mm and scale else None)
+            s = snap_bracing(geo, *r, mm_to_pt(mm, scale) if mm and scale else None,
+                             lambda pt: fp.contains(pt, tol=0))
         else:
             s = snap_span(geo, *r)
         put(i, s[:2] if s is not None and fp.line_inside(*s[:2], tol=4) else r)

@@ -613,6 +613,9 @@ hold even if Claude slips:
   with the page, and the roof brief asks for trusses square to the ridge, truncated girders where
   the hips meet the ridge ends, and deck / verandah beams on the external wall lines inside the
   eaves. Verandah beams and posts on the roof sheet outside the eaves outline are warned.
+- **Bracing on the inside face of external walls**: a bracing panel on an external wall is drawn
+  on the building side of it (the building outline tells inside from out); on an internal wall it
+  keeps the side Claude drew it.
 - **Bearers at their centres, engaged piers where they land**: on the footing / floor sheet the
   bearers running one way are set out from the perimeter wall at their scheduled centres
   ('AT MAX 1800 CTRS'; the last bay takes the remainder; two on one line become one) with
