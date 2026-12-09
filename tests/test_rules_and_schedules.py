@@ -1234,3 +1234,56 @@ def test_racking_walls_follow_the_faces_named():
     d.racking[1].bracing_walls = "across the page"
     w = calcs.fix_racking_directions(d)
     assert d.racking[1].bracing_walls == "across the page" and "both directions" in w[0]
+
+
+def test_as4773_reinforced_pier_tables():
+    """AS 4773.1 Tables 6.3 / 6.4 (N12), read for the next listed wall height up."""
+    from app import office_checks as O
+    assert O.pier_table(O.TABLE_6_3, 230, "N3", 2400) == 3000
+    assert O.pier_table(O.TABLE_6_3, 230, "N3", 2543) == 2400  # read as 2.7 m
+    assert O.pier_table(O.TABLE_6_3, 230, "N4", 3000) == 1200
+    assert O.pier_table(O.TABLE_6_3, 290, "C2", 2700) == 1800
+    assert O.pier_table(O.TABLE_6_3, 230, "C3", 2400) is None and O.pier_table(O.TABLE_6_3, 230, "N3", 3200) is None
+    assert O.pier_table(O.TABLE_6_4, 230, "N3", 2700) == 2400 and O.pier_table(O.TABLE_6_4, 290, "N3", 2700) == 4200
+    assert O.pier_table(O.TABLE_6_4, 350, "N4", 2400) == 4800
+
+
+def test_engaged_pier_centres_and_bar_from_as4773():
+    """31 Saw Mill Court (N3, base wall to 2.54 m): 1800 centres pass Table 6.3 for a 230 reinforced
+    pier but Table 9.2 doesn't cover the unreinforced EP1 at N3 - a central N12. N4 at 2.7 m: 1500."""
+    from app import office_checks as O
+    ctrs, bar, w = O.engaged_pier_design("N3", 2543, title="F")
+    assert ctrs == 1800 and bar and "N12" in w[0]
+    ctrs, bar, w = O.engaged_pier_design("N4", 2700, title="F")
+    assert ctrs == 1500 and bar and any("1500" in x for x in w)
+    assert O.engaged_pier_design("N1", 1500) == (1800, False, [])  # Table 9.2 N1: 2040 unreinforced
+    ctrs, bar, w = O.engaged_pier_design("C3", 2400, title="F")
+    assert ctrs == 1800 and "outside AS 4773.1 Table 6.3" in w[0]
+    assert O.engaged_pier_design("", 2400) == (1800, False, [])
+
+
+def test_isolated_brick_piers_against_the_base_wall_height():
+    from app import office_checks as O
+    from app.schemas import MarkupSheet, ScheduleItem
+    sched = [ScheduleItem(tag="BP1", text="230x230 BRICK PIER TO MAX 1500 HIGH ON P1 450 DIA BORED PIER"),
+             ScheduleItem(tag="BP2", text="230x230 PIER MAX 1200 ON 350x350 PIER MAX 2400 TOTAL ON P2 600 DIA")]
+    s = MarkupSheet.model_construct(schedule=sched, elements=[], notes=[
+        "-110 BRICK BASE WALL ON SF1 TO MAX 1500 HIGH; 230 DOUBLE BRICK 1500 - 2400; OVER 2400 (NORTH END, 2543) "
+        "BY ENGINEER."])
+    w = O.isolated_pier_heights(s, "F")
+    assert len(w) == 1 and "470 x 470" in w[0] and "2.54" in w[0]
+    s.notes = ["-110 BRICK BASE WALL TO MAX 1500 HIGH."]
+    assert O.isolated_pier_heights(s, "F") == []
+
+
+def test_garage_door_piers_in_masonry():
+    from app import office_checks as O
+    from app.schemas import Element, MarkupSheet, Point
+    co = Element(kind="callout", tag="", start=Point(x=0.1, y=0.1), end=Point(x=0.1, y=0.1),
+                 text="L4 OVER 2700 ROLLER DOOR IN 190 BLOCKWORK.")
+    s = MarkupSheet.model_construct(schedule=[], elements=[co], notes=[])
+    w = O.masonry_door_piers(s, "W", "N3", "2700", "full")
+    assert len(w) == 1 and "min 290 x 290" in w[0]  # 230 allows 2.4 m at 2.7 m high, 290 allows 4.2 m
+    assert "min 230" in O.masonry_door_piers(s, "W", "N3", "2400", "full")[0]
+    assert "by the engineer" in O.masonry_door_piers(s, "W", "C3", "3000", "full")[0]
+    assert O.masonry_door_piers(s, "W", "N3", "2700", "veneer") == []  # veneer, garage not said to be masonry

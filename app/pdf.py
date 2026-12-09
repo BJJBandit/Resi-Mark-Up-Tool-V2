@@ -1222,7 +1222,7 @@ def _engaged_piers_along_walls(page, sheet: MarkupSheet, m: "PlanMap") -> int:
     skip = non_bearing_footings(sheet)
     if not any(_prefix(tag) == "SF" and tag not in skip for _, _, tag in m.masonry_lines):
         return 0
-    if not any("ENGAGED PIER" in n.upper() and "1800" in n for n in sheet.notes):
+    if not any(_EP_CTRS.search(n) for n in sheet.notes):
         sheet.notes.append(f"-{BASE_WALL_NOTE}")
     return 0
 
@@ -2887,7 +2887,45 @@ def _base_wall_runs(segs: list[tuple[pymupdf.Point, pymupdf.Point]], tol: float,
     return [tuple(r) for r in runs]
 
 
-def _engaged_piers_infill(sheet: MarkupSheet, page: pymupdf.Page, title: str) -> list[str]:
+_EP_CTRS = re.compile(r"(ENGAGED\s+PIERS?\s+(?:AT\s+)?MAX\.?\s*)(\d{3,4})(\s*(?:MM\s*)?(?:CTRS|CENTRES))", re.I)
+
+
+def _engaged_pier_design(sheet: MarkupSheet, wind: str, title: str) -> tuple[list[str], float | None]:
+    """AS 4773.1 for the brick base wall's engaged piers, from the wind class and the tallest base
+    wall stated on the sheet: centres closer than the office's 1800 where Table 6.3 needs it (the
+    'ENGAGED PIERS AT MAX 1800 CTRS' notes / callouts follow), and a central N12 in the EP schedule
+    item where Table 9.2 doesn't cover the unreinforced pier. Returns (warnings, centres mm for
+    _engaged_piers_infill, or None)."""
+    if not any(_prefix(x.tag) == "SF" for x in sheet.elements if x.kind == "member") or not any(
+            re.fullmatch(r"D?B\d+", x.tag.strip().upper()) for x in sheet.elements if x.kind == "member"):
+        return [], None
+    ctrs, bar, out = office_checks.engaged_pier_design(wind, office_checks.base_wall_max_mm(sheet),
+                                                       EP_MAX_CTRS_MM, title)
+    if ctrs < EP_MAX_CTRS_MM:
+        def fix(t):
+            return _EP_CTRS.sub(lambda m: m.group(1) + f"{ctrs:.0f}" + m.group(3)
+                                if float(m.group(2)) > ctrs else m.group(0), t or "")
+        sheet.notes = [fix(n) for n in sheet.notes]
+        sheet.elements = [e.model_copy(update={"text": fix(e.text)}) if e.kind == "callout" and e.text else e
+                          for e in sheet.elements]
+        if not any(_EP_CTRS.search(n) for n in sheet.notes):
+            from .pipeline import BASE_WALL_NOTE
+            sheet.notes.append("-" + BASE_WALL_NOTE.replace("MAX 1800 CTRS", f"MAX {ctrs:.0f} CTRS"))
+    if bar:
+        from .pipeline import EP_TEXT
+        items = [i for i, x in enumerate(sheet.schedule) if re.match(r"EP\d*$", x.tag.strip().upper())]
+        if not items and any(x.kind == "pier" and _prefix(x.tag) == "EP" for x in sheet.elements):
+            sheet.schedule.append(ScheduleItem(tag="EP1", text=EP_TEXT))
+            items = [len(sheet.schedule) - 1]
+        for i in items:
+            x = sheet.schedule[i]
+            if not re.search(r"\bN1[0-6]\b|\bM1[02]\b", x.text, re.I):
+                sheet.schedule[i] = x.model_copy(update={"text": x.text.rstrip(" .") + office_checks.EP_BAR_TEXT})
+    return out, ctrs
+
+
+def _engaged_piers_infill(sheet: MarkupSheet, page: pymupdf.Page, title: str,
+                          max_ctrs_mm: float | None = None) -> list[str]:
     """Engaged piers drawn along every loadbearing brick base wall (SF under a suspended floor, not
     a veneer / skirt or slab edge), as the base-wall note asks: under each side of every coded
     opening on the wall (unless an engaged pier is within EP_MERGE_MM), then more at equal centres
@@ -2924,7 +2962,8 @@ def _engaged_piers_infill(sheet: MarkupSheet, page: pymupdf.Page, title: str) ->
     except Exception:
         openings = []
     reach, merge, end_clear = mm(300), mm(EP_MERGE_MM), mm(450)
-    step = mm(EP_MAX_CTRS_MM)
+    ctrs = min(EP_MAX_CTRS_MM, max_ctrs_mm or EP_MAX_CTRS_MM)
+    step = mm(ctrs)
     new_jamb: list[pymupdf.Point] = []
     new_fill: list[pymupdf.Point] = []
 
@@ -2973,7 +3012,7 @@ def _engaged_piers_infill(sheet: MarkupSheet, page: pymupdf.Page, title: str) ->
     if not any(s.tag.strip().upper() == "EP1" for s in sheet.schedule):
         sheet.schedule.append(ScheduleItem(tag="EP1", text=EP_TEXT))
     return [f"{title}: {len(new_jamb)} engaged pier(s) drawn under opening sides and {len(new_fill)} along the "
-            f"brick base walls at max {EP_MAX_CTRS_MM:.0f} ctrs (base-wall note, NCC 5.2.6)"]
+            f"brick base walls at max {ctrs:.0f} ctrs (base-wall note, NCC 5.2.6, AS 4773.1 Table 6.3)"]
 
 
 def _piers_to_engaged(sheet: MarkupSheet, page: pymupdf.Page, title: str) -> list[str]:
@@ -3681,7 +3720,8 @@ def _markup_sheet(out, src, meta: SheetMeta, kind: SheetKind, sheet: MarkupSheet
             except Exception as e:
                 warnings.append(f"{dwg_no}: engaged piers under the openings not added ({e})")
             try:
-                warnings += _engaged_piers_infill(sheet, src[idx], SHEET_TITLES[kind])
+                msgs, ctrs = _engaged_pier_design(sheet, meta.wind, SHEET_TITLES[kind])
+                warnings += msgs + _engaged_piers_infill(sheet, src[idx], SHEET_TITLES[kind], ctrs)
             except Exception as e:
                 warnings.append(f"{dwg_no}: engaged piers along the base walls not added ({e})")
         try:
@@ -3732,6 +3772,7 @@ def _markup_sheet(out, src, meta: SheetMeta, kind: SheetKind, sheet: MarkupSheet
             warnings += office_checks.strip_footings_ncc(sheet, SHEET_TITLES[kind], meta.site_class, meta.wall_type)
             warnings += office_checks.site_outside_ncc(sheet, SHEET_TITLES[kind], meta.site_class)
             warnings += office_checks.subfloor_piers_as4773(sheet, SHEET_TITLES[kind], meta.masonry)
+            warnings += office_checks.isolated_pier_heights(sheet, SHEET_TITLES[kind])
         warnings += office_checks.stringers(sheet, SHEET_TITLES[kind])
         warnings += office_checks.base_wall_height(sheet, SHEET_TITLES[kind])
         warnings += office_checks.engaged_pier_width(sheet, SHEET_TITLES[kind])
@@ -3743,6 +3784,8 @@ def _markup_sheet(out, src, meta: SheetMeta, kind: SheetKind, sheet: MarkupSheet
             warnings += office_checks.masonry_lintels_as4773(sheet, src[idx], scale_, SHEET_TITLES[kind], meta.masonry,
                                                              meta.tiled_roof)
             warnings += office_checks.masonry_wind_scope(SHEET_TITLES[kind], meta.wind, meta.masonry, meta.reinforced)
+            warnings += office_checks.masonry_door_piers(sheet, SHEET_TITLES[kind], meta.wind, meta.wall_height,
+                                                         meta.wall_type)
             warnings += office_checks.building_limits(SHEET_TITLES[kind], meta.roof_pitch, meta.storeys,
                                                       meta.wall_height, meta.masonry)
         warnings += office_checks.parapets(sheet, SHEET_TITLES[kind], meta.wind)

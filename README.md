@@ -430,7 +430,13 @@ hold even if Claude slips:
   engaged pier), then more at equal centres wherever the gap between wall ends, junctions and
   engaged piers is over 1800 (`ENGAGED_PIER_MAX_CTRS_MM`; `ENGAGED_PIER_INFILL=0` leaves those
   to the typical base-wall note, as before). Only where the sheet has bearers (a suspended
-  floor), never on a garage slab edge. Engaged piers need no bored pier of their own but may sit on one - P1s
+  floor), never on a garage slab edge. The centres come down from 1800 where AS 4773.1 Table 6.3
+  (230 reinforced pier, N12) needs it for the wind class and the tallest base wall stated on the
+  sheet - the 'ENGAGED PIERS AT MAX 1800 CTRS' callouts / notes follow - and EP1 gets a central N12
+  (grouted pocket, starter, fixed to the bearer / wall plate, Cl 6.7.2) wherever Table 9.2 doesn't
+  cover the unreinforced pier. Warnings: base walls outside Table 6.3, brick piers shorter than the
+  base wall is tall (Figure 14.3 / 14.4), and a garage / roller door in single-leaf masonry with
+  the reinforced pier size Table 6.4 needs each side. Engaged piers need no bored pier of their own but may sit on one - P1s
   go at corners, steps, AJs and max 3000 centres (a P1 callout saying 1800 is put back to 3000),
   and a P1 within 900 mm of an engaged pier is moved under it while that spacing holds. An engaged pier
   within 900 mm of another on the same wall (`ENGAGED_PIER_MERGE_MM`) is merged into it, keeping

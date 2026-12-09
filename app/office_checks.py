@@ -193,22 +193,36 @@ _HEIGHT = re.compile(r"(\d+(?:\.\d+)?)\s*(M|MM)\b(?:\s+HIGH|\s+TALL|\s+DEEP)?", 
 _DOUBLE = re.compile(r"DOUBLE\s+(?:BRICK|SKIN|LEAF)|230\s*(?:MM\s*)?(?:THICK\s+)?BRICK|2\s*/\s*110", re.I)
 
 
+def _sheet_texts(sheet: MarkupSheet) -> list[str]:
+    return [s.text for s in sheet.schedule] + [e.text or "" for e in sheet.elements if e.kind == "callout"] \
+        + list(sheet.notes)
+
+
+def base_wall_max_mm(sheet: MarkupSheet) -> float:
+    """The highest brick base wall height stated on the sheet (callouts, notes, schedule), mm; 0 if
+    none is stated."""
+    worst = 0.0
+    for t in _sheet_texts(sheet):
+        for sent in re.split(r"(?<=\.)\s+|\n", t or ""):
+            if not _BASE_WALL.search(sent) or not re.search(r"HIGH|HEIGHT|TALL", sent, re.I):
+                continue
+            # '(NORTH END, 2543)': a bare height in brackets after the wall's height words
+            vals = [(v, u) for v, u in _HEIGHT.findall(sent)] + \
+                [(v, "MM") for v in re.findall(r"\(\s*[A-Z ,]*?\b(\d{4})\s*\)", sent, re.I)]
+            for v, u in vals:
+                mm = float(v) * (1000 if u.upper() == "M" else 1)
+                if 300 <= mm <= 6000:
+                    worst = max(worst, mm)
+    return worst
+
+
 def base_wall_height(sheet: MarkupSheet, title: str) -> list[str]:
     """Engaged piers carrying subfloor framing are limited to 1.2 m high (NCC 2022 Housing Provisions
     5.2.6); above that, isolated piers (min 190x190, Figure 5.5.6) or an engineered design. The office's
     engineered practice (110 brickwork to 1500, double brick to 2400) is named as the alternative.
     Heights stated on the sheet for a base wall (callouts, notes, schedule) are checked."""
-    texts = [s.text for s in sheet.schedule] + [e.text or "" for e in sheet.elements if e.kind == "callout"] \
-        + list(sheet.notes)
-    worst = 0.0
-    for t in texts:
-        for sent in re.split(r"(?<=\.)\s+|\n", t or ""):
-            if not _BASE_WALL.search(sent) or not re.search(r"HIGH|HEIGHT|TALL", sent, re.I):
-                continue
-            for v, u in _HEIGHT.findall(sent):
-                mm = float(v) * (1000 if u.upper() == "M" else 1)
-                if 300 <= mm <= 6000:
-                    worst = max(worst, mm)
+    texts = _sheet_texts(sheet)
+    worst = base_wall_max_mm(sheet)
     if worst <= 1200:
         return []
     msg = (f"{title}: brick base wall up to about {worst / 1000:.2f} m high - engaged piers are limited to 1.2 m "
@@ -1096,3 +1110,156 @@ def parapets(sheet: MarkupSheet, title: str, wind: str) -> list[str]:
     return [f"{title}: masonry parapet / chimney / freestanding wall shown - AS 4773.1 Cl 14.9: unreinforced, max "
             "600 high and height to thickness max 3:1, in N1 - N3 only"
             + (f"; wind class {kind}{n} is outside that - by the engineer" if beyond else " (check)")]
+
+
+# AS 4773.1:2015 reinforced piers (Cl 6.7.2), N12 central reinforcement (the N16 values are never
+# smaller), by square pier size (mm) and wind class, for wall heights 2.4 / 2.7 / 3.0 m (mm; None =
+# not covered). Table 6.3: max pier spacing along a wall. Table 6.4: max opening width beside a pier.
+PIER_HEIGHTS_MM = (2400, 2700, 3000)
+TABLE_6_3 = {
+    230: {"N1": (3000, 3000, 3000), "N2": (3000, 3000, 3000), "N3": (3000, 2400, 1800), "N4": (1800, 1500, 1200),
+          "N5": (1500, None, None), "C1": (2400, 1800, 1200), "C2": (1500, None, None), "C3": (None, None, None)},
+    290: {"N1": (3000, 3000, 3000), "N2": (3000, 3000, 3000), "N3": (3000, 3000, 3000), "N4": (3000, 2400, 1800),
+          "N5": (1800, 1800, 1200), "C1": (3000, 2400, 2100), "C2": (2100, 1800, 1200), "C3": (1500, 1200, None)},
+    350: {"N1": (3000, 3000, 3000), "N2": (3000, 3000, 3000), "N3": (3000, 3000, 3000), "N4": (3000, 3000, 3000),
+          "N5": (2400, 1800, 1800), "C1": (3000, 3000, 2400), "C2": (3000, 2400, 1800), "C3": (1800, 1200, 1200)},
+}
+TABLE_6_4 = {
+    230: {"N1": (5400, 5400, 5400), "N2": (5400, 4500, 3000), "N3": (3000, 2400, 1800), "N4": (1800, 1500, 1200),
+          "N5": (1200, None, None), "C1": (1800, 1500, 1500), "C2": (1200, None, None), "C3": (None, None, None)},
+    290: {"N1": (5400, 5400, 5400), "N2": (5400, 5400, 5400), "N3": (5400, 4200, 2400), "N4": (3000, 2400, 1800),
+          "N5": (2400, 1200, 1200), "C1": (3600, 3000, 1800), "C2": (2400, 1500, 1500), "C3": (1500, 1200, None)},
+    350: {"N1": (5400, 5400, 5400), "N2": (5400, 5400, 5400), "N3": (5400, 5400, 5400), "N4": (4800, 3000, 2400),
+          "N5": (3000, 2400, 1500), "C1": (5400, 3600, 3000), "C2": (2400, 1800, 1800), "C3": (1800, 1800, 1200)},
+}
+# Table 9.2, unreinforced engaged piers in a 110 wall, pier 230 thick (A) x 350 wide (B) - the office EP1:
+# max spacing without a tie-down bar (N1 / N2 only; N2 / N3 'with tie-down' is a reinforced pier).
+TABLE_9_2_EP1 = {"N1": (2040, 1440, 1080), "N2": (1320, 960, 720)}
+EP_DEPTH_MM = 230  # EP1 350 along the wall x 230 overall: Table 6.3's 230 x 230 row governs
+EP_BAR_TEXT = (", 1/N12 CENTRAL BAR IN A GROUTED POCKET, N12 STARTER FROM THE FOOTING, FIXED TO THE BEARER / "
+               "WALL PLATE (AS 4773.1 CL 6.7.2, TABLE 6.3)")
+
+
+def _col(height_mm: float) -> int | None:
+    """The table column for a wall height: the next listed height up (no interpolation is given)."""
+    for k, h in enumerate(PIER_HEIGHTS_MM):
+        if height_mm <= h + 1:
+            return k
+    return None
+
+
+def _wind_key(wind: str) -> str:
+    kind, n = wind_rank(wind)
+    return f"{kind}{n}" if kind else ""
+
+
+def pier_table(table: dict, pier_mm: int, wind: str, height_mm: float) -> float | None:
+    """A Table 6.3 / 6.4 value (mm) for a pier size, wind class and wall height, or None."""
+    col, key = _col(height_mm), _wind_key(wind)
+    row = table.get(pier_mm, {}).get(key)
+    return None if row is None or col is None else row[col]
+
+
+def engaged_pier_design(wind: str, height_mm: float, office_mm: float = 1800.0,
+                        title: str = "") -> tuple[float, bool, list[str]]:
+    """Engaged pier centres and reinforcement for a brick base wall (AS 4773.1): the office's max
+    centres, closer where Table 6.3 (230 pier, N12) needs it for the wind class and wall height
+    (heights under 2.4 m read as 2.4). A bar is needed wherever Table 9.2 doesn't cover the
+    unreinforced EP1 at those centres. Returns (centres mm, bar needed, warnings)."""
+    key = _wind_key(wind)
+    if not key:
+        return office_mm, False, []
+    h = max(height_mm or 0.0, PIER_HEIGHTS_MM[0])
+    col = _col(h)
+    out = []
+    unreinf = TABLE_9_2_EP1.get(key, (None, None, None))[col] if col is not None else None
+    table = pier_table(TABLE_6_3, EP_DEPTH_MM, key, h)
+    bar = unreinf is None or unreinf < min(office_mm, table or office_mm)
+    if table is None:
+        out.append(f"{title}: brick base wall about {h / 1000:.2f} m high in wind class {key} - outside AS 4773.1 "
+                   f"Table 6.3 for a {EP_DEPTH_MM} engaged pier: engaged piers by the engineer (bigger piers or a "
+                   "reinforced wall)")
+        return office_mm, bar, out
+    ctrs = min(office_mm, table)
+    if ctrs < office_mm:
+        out.append(f"{title}: engaged piers at max {ctrs:.0f} ctrs - AS 4773.1 Table 6.3 ({EP_DEPTH_MM} reinforced "
+                   f"pier, N12, wind {key}, base wall to {h / 1000:.1f} m)")
+    if bar:
+        out.append(f"{title}: engaged piers reinforced with a central N12 (AS 4773.1 Cl 6.7.2, Table 6.3) - Table 9.2 "
+                   f"doesn't cover unreinforced {EP_DEPTH_MM} x 350 piers at {ctrs:.0f} ctrs in wind class {key}")
+    return ctrs, bar, out
+
+
+_SIZE_X = re.compile(r"\d{2,4}\s*[xX]\s*\d{2,4}(?:\s*[xX]\s*\d{1,3})?")
+
+
+def isolated_pier_heights(sheet: MarkupSheet, title: str) -> list[str]:
+    """AS 4773.1 Cl 14.6, Figure 14.3 / 14.4: unreinforced isolated subfloor piers 230 x 230 to 1500
+    (1200 over a 350 x 350 base), 2400 overall on 230 / 350 sections, 3000 with a 470 x 470 base;
+    reinforced 190 x 190 with 1 N12 grouted to 3000; over 3000 outside the Standard. The brick piers'
+    stated heights are checked against the tallest base wall stated on the sheet (the ground at its
+    lowest)."""
+    bps = [x for x in sheet.schedule if re.match(r"BP\d", x.tag.strip().upper())
+           and re.search(r"BRICK|BLOCK|MASONRY|\d{3}\s*[xX]\s*\d{3}\s+PIER", x.text, re.I)]
+    if not bps:
+        return []
+    out = []
+    tallest = 0.0
+    big = False
+    for x in bps:
+        t = re.sub(r"\d{2,4}\s*(?:MM\s*)?DIA\w*", " ", _SIZE_X.sub(" ", x.text.upper()))
+        hs = [float(v) for v in re.findall(r"\b(\d{3,4})\b", t) if 300 <= float(v) <= 6000]
+        if hs:
+            tallest = max(tallest, max(hs))
+            if max(hs) > 3000:
+                out.append(f"{title}: {x.tag} brick pier {max(hs):.0f} high - over 3000 is outside AS 4773.1 "
+                           "Figure 14.3 / 14.4: by the engineer")
+        big |= bool(re.search(r"470|190\s*[xX]\s*190[^.]*N1[26]|REINFORCED", x.text, re.I))
+    wall = base_wall_max_mm(sheet)
+    if wall > 2400 and wall > tallest + 50 and not big:
+        out.append(f"{title}: brick base wall up to {wall / 1000:.2f} m but the brick piers are scheduled to max "
+                   f"{tallest:.0f} - bearer piers where the ground is that low need a 470 x 470 base to max 3000 "
+                   "(AS 4773.1 Figure 14.3) or 190 x 190 reinforced, 1 N12, grouted (Figure 14.4)")
+    return out
+
+
+_DOOR = re.compile(r"(\d{4})\s*(?:MM\s*)?(?:WIDE\s+)?(?:COLORBOND\s+)?(?:ROLLER|PANEL[- ]?LIFT|TILT|SECTIONAL|GARAGE)"
+                   r"\s*(?:DOOR|OPENING)|(?:ROLLER|PANEL[- ]?LIFT|SECTIONAL|GARAGE)\s+DOOR\s+(?:OPENING\s+)?(\d{4})",
+                   re.I)
+
+
+def _height_mm(text: str) -> float:
+    m = re.search(r"(\d+(?:\.\d+)?)\s*(M|MM)?\b", text or "")
+    if not m:
+        return 0.0
+    v = float(m.group(1))
+    return v * 1000 if (m.group(2) or "").upper() == "M" or v < 10 else v
+
+
+def masonry_door_piers(sheet: MarkupSheet, title: str, wind: str, wall_height: str, wall_type: str) -> list[str]:
+    """AS 4773.1 Cl 6.7.2 / Table 6.4 (Table 9.2 Note 2): a garage / roller door in single-leaf
+    masonry has a reinforced pier each side, sized for the door width, wind class and wall height.
+    Checked where the walls are full masonry or the sheet puts the garage in block / brickwork (not
+    a veneer); names the smallest pier that covers the door, or the engineer."""
+    texts = _sheet_texts(sheet)
+    joined = " ".join(texts).upper()
+    garage_masonry = any(re.search(r"GARAGE[^.]*\b(BLOCK\w*|BRICKWORK|MASONRY)|(BLOCK\w*|BRICKWORK|MASONRY)[^.]*GARAGE", x)
+                         and not re.search(r"VENEER", x) for x in re.split(r"(?<=\.)\s+|\n", joined))
+    if "full" not in (wall_type or "") and not garage_masonry:
+        return []
+    widths = sorted({int(a or b) for a, b in _DOOR.findall(joined) if 1800 <= int(a or b) <= 7000}, reverse=True)
+    key = _wind_key(wind)
+    if not widths or not key:
+        return []
+    h = max(_height_mm(wall_height), PIER_HEIGHTS_MM[0])
+    out = []
+    for w in widths[:1]:
+        ok = [p for p in (230, 290, 350) if (pier_table(TABLE_6_4, p, key, h) or 0) >= w]
+        if ok:
+            out.append(f"{title}: {w} garage / roller door in masonry - reinforced piers each side, min {ok[0]} x "
+                       f"{ok[0]} with a central N12 (AS 4773.1 Cl 6.7.2, Table 6.4: wind {key}, wall {h / 1000:.1f} m)"
+                       + (" - check the walls are single-leaf masonry, not a veneer" if "full" not in wall_type else ""))
+        else:
+            out.append(f"{title}: {w} garage / roller door in masonry - wider than AS 4773.1 Table 6.4 allows beside a "
+                       f"350 reinforced pier (wind {key}, wall {h / 1000:.1f} m): piers / frame by the engineer")
+    return out

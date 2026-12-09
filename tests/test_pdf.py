@@ -1126,3 +1126,30 @@ def test_no_engaged_piers_drawn_without_a_suspended_floor():
     pg.insert_text((50, 50), "FLOOR PLAN SCALE 1:100", fontsize=8)
     s = _sheet([_el("member", "SF1", 100, 200, 500, 200)])
     assert P._engaged_piers_infill(s, pg, "FOOTINGS") == [] and len(s.elements) == 1
+
+
+def test_engaged_pier_design_rewrites_centres_and_adds_the_bar():
+    from app import pdf as P
+    from app.schemas import Element, Point
+    co = Element(kind="callout", tag="", start=Point(x=0.1, y=0.1), end=Point(x=0.1, y=0.1),
+                 text="110 BRICK BASE WALL, ENGAGED PIERS AT MAX 1800 CTRS, TO MAX 2.7 M HIGH. TYPICAL.")
+    s = _sheet([_el("member", "SF1", 100, 200, 500, 200), _el("member", "B1", 100, 300, 500, 300),
+                _el("pier", "EP1", 100, 300), co], [("EP1", "350 WIDE (ALONG THE WALL) x 230 BRICK ENGAGED PIER")])
+    w, ctrs = P._engaged_pier_design(s, "N4", "F")
+    assert ctrs == 1500 and any("1500" in x for x in w)
+    assert "ENGAGED PIERS AT MAX 1500 CTRS" in next(e.text for e in s.elements if e.kind == "callout")
+    assert "1/N12 CENTRAL BAR" in s.schedule[0].text
+    P._engaged_pier_design(s, "N4", "F")  # again: the bar isn't added twice
+    assert s.schedule[0].text.count("N12 CENTRAL") == 1
+
+
+def test_engaged_piers_infill_follows_closer_centres():
+    import pymupdf
+    from app import pdf as P
+    from app.snap import mm_to_pt
+    pg = pymupdf.open().new_page(width=1190, height=842)
+    pg.insert_text((50, 50), "FLOOR PLAN SCALE 1:100", fontsize=8)
+    s = _sheet([_el("member", "SF1", 100, 200, 500, 200), _el("member", "B1", 100, 300, 500, 300)])
+    P._engaged_piers_infill(s, pg, "F", 1200)
+    xs = sorted([100.0] + [e.start.x * 1190 for e in s.elements if e.tag == "EP1"] + [500.0])
+    assert max(b - a for a, b in zip(xs, xs[1:])) <= mm_to_pt(1200, 100) * 1.02
