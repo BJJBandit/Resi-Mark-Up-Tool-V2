@@ -1101,7 +1101,9 @@ def test_bearers_set_out_at_1800_and_engaged_piers_at_their_ends():
     els += [_el("pier", "BP1", 400, y) for y in ys]
     els += [_el("pier", "EP1", x, y) for y in ys for x in (100, 700)]
     els += [_el("pier", "EP1", x, N) for x in (180, 260, 340)]  # along the north wall: no bearer lands
+    els += [_el("member", "B2", 300, N - 30, 340, N - 30)]  # a landing bearer outside (no centres): ignored
     sh = _sheet(els, [("B1", "2/240x45 F7 TP CONTINUOUS BEARER AT MAX 1800 CTRS"), ("SF1", "450W STRIP"),
+                      ("B2", "2/190x45 F7 TP DECK BEARER"),
                       ("BP1", "230x230 BRICK PIER"), ("EP1", "ENGAGED PIER")])
     out = P._bearer_grid(sh, pg, 100, "FOOTINGS")
     assert out and "1800 ctrs" in out[0] and "merged" in out[0], out

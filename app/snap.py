@@ -604,10 +604,12 @@ def _solid(geo: Geometry, horizontal: bool, c: float, thick: float, lo: float, h
     return out
 
 
-def snap_bracing(geo: Geometry, p: pymupdf.Point, q: pymupdf.Point, length_pt: float | None):
+def snap_bracing(geo: Geometry, p: pymupdf.Point, q: pymupdf.Point, length_pt: float | None, inside=None):
     """Place a bracing panel on its wall, house style: SIDE_OFFSET beside the wall
-    centreline on the side Claude drew it, at its scaled length, and slid along the
-    wall off any window or door. Returns (p, q, note) or None if no wall is found."""
+    centreline, at its scaled length, and slid along the wall off any window or door. On an
+    external wall it goes on the inside face (the bracing is the inside lining / framing face) -
+    `inside(point)` tells the building from the outside; on an internal wall it stays on the side
+    Claude drew it. Returns (p, q, note) or None if no wall is found."""
     horizontal = abs(q.x - p.x) >= abs(q.y - p.y)
     a0, a1 = sorted((p.x, q.x) if horizontal else (p.y, q.y))
     c0 = (p.y + q.y) / 2 if horizontal else (p.x + q.x) / 2
@@ -658,6 +660,15 @@ def snap_bracing(geo: Geometry, p: pymupdf.Point, q: pymupdf.Point, length_pt: f
                 note = "moved along the wall, off an opening"
             mid = best
     side = SIDE_OFFSET if c0 >= c else -SIDE_OFFSET
+    if inside is not None:
+        probe = thick / 2 + 6.0
+
+        def at(off):
+            return pymupdf.Point(mid, c + off) if horizontal else pymupdf.Point(c + off, mid)
+
+        plus, minus = inside(at(probe)), inside(at(-probe))
+        if plus != minus:  # an external wall: the inside face
+            side = SIDE_OFFSET if plus else -SIDE_OFFSET
     cc = c + side
     s, e = mid - length / 2, mid + length / 2
     if horizontal:
