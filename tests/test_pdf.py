@@ -1153,3 +1153,36 @@ def test_engaged_piers_infill_follows_closer_centres():
     P._engaged_piers_infill(s, pg, "F", 1200)
     xs = sorted([100.0] + [e.start.x * 1190 for e in s.elements if e.tag == "EP1"] + [500.0])
     assert max(b - a for a, b in zip(xs, xs[1:])) <= mm_to_pt(1200, 100) * 1.02
+
+
+def test_callout_span_walls_follow_the_drawn_member():
+    """31 Saw Mill Court: the Bed 1 wing trusses / girder are drawn up the page (west wall to east wall,
+    the plan's west at the top) but the callouts said 'NORTH WALL TO SOUTH WALL OF THE WING'."""
+    from app import office_checks as O
+    from app import pdf as P
+    from app.schemas import Element, Point
+    axes = O.compass_axes(["WIND ON THE LONG WEST / EAST FACES (PLAN TOP AND BOTTOM)"])
+    assert axes == {"EW": "up the page", "NS": "across the page"}
+
+    def co(x, y, text):
+        return Element(kind="callout", tag="", start=Point(x=x / 1190, y=y / 842), end=Point(x=x / 1190, y=y / 842),
+                       text=text)
+    s = _sheet([_el("member", "T1", 120, 370, 120, 500), _el("member", "T2", 160, 370, 160, 505),
+                _el("member", "T1", 400, 210, 400, 480),
+                co(125, 450, "BED 1 WING: TRUSSES SPAN NORTH WALL TO SOUTH WALL OF THE WING, VALLEYS BY MANUFACTURER."),
+                co(165, 450, "T2 GIRDER ACROSS THE WING, NORTH WALL TO SOUTH WALL OF THE WING, ON DS / L4."),
+                co(405, 300, "T1 TRUSSES SPANNING WEST WALL TO EAST WALL. TYPICAL.")])
+    w = P._span_wall_words(s, 1190 / 842, axes, "ROOF")
+    texts = [e.text for e in s.elements if e.kind == "callout"]
+    assert texts[0] == "BED 1 WING: TRUSSES SPAN WEST WALL TO EAST WALL OF THE WING, VALLEYS BY MANUFACTURER."
+    assert texts[1] == "T2 GIRDER ACROSS THE WING, WEST WALL TO EAST WALL OF THE WING, ON DS / L4."
+    assert texts[2] == "T1 TRUSSES SPANNING WEST WALL TO EAST WALL. TYPICAL." and len(w) == 2
+    assert P._span_wall_words(s, 1190 / 842, {}, "ROOF") == []  # no plan axes known: nothing changed
+
+
+def test_compass_axes_need_consistent_words():
+    from app import office_checks as O
+    # faces at the plan's left / right: a span between them runs across the page
+    assert O.compass_axes(["WIND ON THE NORTH / SOUTH ENDS (PLAN LEFT AND RIGHT)"])["NS"] == "across the page"
+    assert O.compass_axes(["NORTH / SOUTH (PLAN LEFT AND RIGHT)", "NORTH WALL (PLAN TOP)"]) == {}
+    assert O.compass_axes(["no compass words"]) == {}

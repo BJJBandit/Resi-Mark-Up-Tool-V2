@@ -495,6 +495,13 @@ hold even if Claude slips:
   called a non-loadbearing skirt unless the drawings say so (office rule). Office practice: brick
   veneer on the new work runs the full perimeter of the enclosed building, excluding decks,
   verandahs, ramps and open areas, with the strip footing under all of it.
+- **Span directions in callouts**: a callout naming the walls a member spans between ('TRUSSES
+  SPAN NORTH WALL TO SOUTH WALL OF THE WING') is checked against the member it points at as drawn
+  (the tag it names nearest its anchor, else the nearest spanning member when those near it all run
+  one way). The plan's axes come from the sheets' own words - compass faces placed on the plan, e.g.
+  the wind case 'WEST / EAST FACES (PLAN TOP AND BOTTOM)'; only the axis is used, not which end is
+  north. Where the member runs the other way the callout's walls are swapped to the other pair, with
+  a warning. With no compass words placed on the plan nothing is checked.
 - **Roof extent**: a roof outline shown dotted / dashed on the plan or noted 'roof over' (deck,
   porch, ramp, carport) is a roofed area - Claude is told to frame it (beams, posts, piers) on
   every sheet and include it in the load paths, never to assume it uncovered (office rule).

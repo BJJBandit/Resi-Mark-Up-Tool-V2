@@ -1585,6 +1585,9 @@ class SheetMeta:
     # Racking note for the wall sheet from the bracing check (calculation sheet on):
     # notes(sheet, page aspect) -> the sheet's notes with it. None: leave Claude's notes.
     racking_notes: object = None
+    # The page direction of a north-south / east-west span, from the sheets' own words
+    # (office_checks.compass_axes): {'NS': 'across the page', 'EW': 'up the page'} or {}.
+    compass: dict = dataclasses.field(default_factory=dict)
 
 
 # Office masonry lintel schedule (office_rules.md): steel lintels for the outer brick skin.
@@ -3665,6 +3668,60 @@ def _articulation(src_page: pymupdf.Page, sheet: MarkupSheet, plan_page: pymupdf
     return warnings
 
 
+_NOT_SPANNING = ("SF", "EB", "S", "L", "AJ", "CJ", "EJ", "LP")
+
+
+def _span_wall_words(sheet: MarkupSheet, aspect: float, axes: dict, title: str) -> list[str]:
+    """A callout naming the walls a member spans between ('TRUSSES SPAN NORTH WALL TO SOUTH WALL OF
+    THE WING') is checked against the member it points at, as drawn: the tag it names nearest its
+    anchor, else the nearest spanning member / span arrow. Where the drawn member runs the other way
+    on the plan (31 Saw Mill Court: Bed 1 wing trusses drawn west - east, the callout said north -
+    south), the walls in the callout are changed to the pair the member runs between. The plan's
+    axes come from the sheets' own words (axes); without them nothing is checked."""
+    if not axes:
+        return []
+    members = [e for e in sheet.elements if e.kind in ("member", "span") and e.tag
+               and _prefix(e.tag) not in _NOT_SPANNING]
+
+    def run(e):
+        dx, dy = (e.end.x - e.start.x) * aspect, e.end.y - e.start.y
+        if math.hypot(dx, dy) < 0.01:
+            return None
+        return "across the page" if abs(dx) >= abs(dy) else "up the page"
+
+    def dist(e, p):
+        ax, ay, bx, by, px = e.start.x * aspect, e.start.y, e.end.x * aspect, e.end.y, p.x * aspect
+        dx, dy = bx - ax, by - ay
+        L2 = dx * dx + dy * dy
+        t = 0.0 if L2 < 1e-12 else max(0.0, min(1.0, ((px - ax) * dx + (p.y - ay) * dy) / L2))
+        return math.hypot(px - (ax + dx * t), p.y - (ay + dy * t))
+
+    out = []
+    for i, c in enumerate(sheet.elements):
+        if c.kind != "callout" or not c.text:
+            continue
+        phrases = office_checks.span_wall_phrases(c.text)
+        if not phrases:
+            continue
+        named = {t.upper() for t in re.findall(r"\b([A-Z]{1,3}\d+)\b", c.text.upper())}
+        tagged = [e for e in members if e.tag.strip().upper() in named]
+        near = sorted(((dist(e, c.start), e) for e in (tagged or members) if run(e)), key=lambda x: x[0])
+        if not near or near[0][0] > 0.12:
+            continue
+        if not tagged and len({run(e) for d, e in near if d <= 0.12}) > 1:
+            continue  # no member named and members both ways about it: can't tell which is meant
+        drawn = run(near[0][1])
+        text = c.text
+        for m, pair, swapped in reversed(phrases):
+            if axes.get(pair) and axes[pair] != drawn:
+                text = text[:m.start()] + swapped + text[m.end():]
+        if text != c.text:
+            sheet.elements[i] = c.model_copy(update={"text": text})
+            out.append(f"{title}: callout said '{phrases[0][0].group(0)} ...' but {near[0][1].tag} is drawn "
+                       f"{drawn} - changed to '{office_checks.span_wall_phrases(text)[0][0].group(0)}' (check)")
+    return out
+
+
 def _markup_sheet(out, src, meta: SheetMeta, kind: SheetKind, sheet: MarkupSheet, dwg_no: str,
                   plan_idx: int | None = None) -> tuple[list[str], list[str]]:
     """Draw one sheet. Returns (notes that did not fit, warnings)."""
@@ -3710,6 +3767,11 @@ def _markup_sheet(out, src, meta: SheetMeta, kind: SheetKind, sheet: MarkupSheet
                 _align_engaged_piers(sheet, src[idx].rect)
             except Exception as e:
                 warnings.append(f"{dwg_no}: engaged piers not aligned ({e})")
+        try:
+            r = src[idx].rect
+            warnings += _span_wall_words(sheet, r.width / r.height, meta.compass, SHEET_TITLES[kind])
+        except Exception as e:
+            warnings.append(f"{dwg_no}: span directions in the callouts not checked ({e})")
         try:
             warnings += _floor_bearers_vs_footings(sheet, src[idx], idx, meta.footings, SHEET_TITLES[kind])
         except Exception as e:
@@ -4103,6 +4165,12 @@ def _build_markup_pdf(
                                                str(getattr(design, "external_wall_type", "") or ""), re.I)))
     overflow: list[list[str]] = []  # each sheet's notes block, for the SHEET NOTES pages
     warnings: list[str] = []
+    try:  # the plan's compass axes, from the wind cases and the sheets' own words
+        meta.compass = office_checks.compass_axes(
+            [r.wind_direction for r in (getattr(design, "racking", None) or [])]
+            + [t for sh in sheets.values() for t in [e.text or "" for e in sh.elements] + list(sh.notes)])
+    except Exception:
+        meta.compass = {}
     if calc_sheet and getattr(design, "racking", None):
         # Each wind direction checked against the walls that actually resist it, before the wall
         # sheet's racking note and the calculation sheet use them.

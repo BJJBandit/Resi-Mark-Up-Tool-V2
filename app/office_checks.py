@@ -1266,43 +1266,53 @@ def masonry_door_piers(sheet: MarkupSheet, title: str, wind: str, wall_height: s
 
 
 # Plan orientation from the sheets' own words: compass faces named with their place on the plan
-# ('WIND ON THE LONG WEST / EAST FACES (PLAN TOP AND BOTTOM)').
+# ('WIND ON THE LONG WEST / EAST FACES (PLAN TOP AND BOTTOM)'). Only the axis is read - which of the
+# pair is on which side is not (Claude's word order doesn't follow the sides').
 _CW = r"(NORTH|SOUTH|EAST|WEST)(?:ERN)?"
 _SIDE = r"(TOP|BOTTOM|LEFT|RIGHT)"
 _PAIR_SIDES = re.compile(_CW + r"\s*(?:/|AND|-)\s*" + _CW + r"\b[^()]{0,60}\(\s*PLAN\s+" + _SIDE +
                          r"\s*(?:/|AND|-)\s*" + _SIDE + r"\s*\)", re.I)
 _ONE_SIDE = re.compile(_CW + r"\s+(?:WALL|FACE|END|SIDE|ELEVATION)S?\s*\(\s*PLAN\s+" + _SIDE + r"\s*\)", re.I)
-_OPP = {"NORTH": "SOUTH", "SOUTH": "NORTH", "EAST": "WEST", "WEST": "EAST",
-        "TOP": "BOTTOM", "BOTTOM": "TOP", "LEFT": "RIGHT", "RIGHT": "LEFT"}
+_PAIR_OF = {"NORTH": "NS", "SOUTH": "NS", "EAST": "EW", "WEST": "EW"}
+UP, ACROSS = "up the page", "across the page"
 
 
-def compass_sides(texts) -> dict[str, str]:
-    """Compass word -> plan side ('WEST' -> 'TOP') from text that names both; each opposite filled in.
-    Words that disagree (one face put on two sides) are dropped."""
+def compass_axes(texts) -> dict[str, str]:
+    """{'NS': ..., 'EW': ...}: the page direction a span from a north wall to a south wall (east wall to
+    west wall) runs, from text placing compass faces on the plan. Faces at the plan top / bottom ->
+    spans between them run up the page. Contradicting evidence, or both pairs one way, gives {}."""
     seen: dict[str, set] = {}
     for t in texts:
         t = (t or "").upper()
         for a, b, sa, sb in _PAIR_SIDES.findall(t):
-            if _OPP[a] == b and _OPP[sa] == sb:
-                for w, s in ((a, sa), (b, sb)):
-                    seen.setdefault(w, set()).add(s)
-        for w, s in _ONE_SIDE.findall(t):
-            seen.setdefault(w, set()).add(s)
-    out = {w: next(iter(s)) for w, s in seen.items() if len(s) == 1}
-    for w, s in list(out.items()):
-        out.setdefault(_OPP[w], _OPP[s])
-    # The two axes must lie across each other.
-    ns, ew = out.get("NORTH"), out.get("EAST")
-    if ns and ew and (ns in ("TOP", "BOTTOM")) == (ew in ("TOP", "BOTTOM")):
+            if _PAIR_OF[a] == _PAIR_OF[b] and a != b and ({sa, sb} in ({"TOP", "BOTTOM"}, {"LEFT", "RIGHT"})):
+                seen.setdefault(_PAIR_OF[a], set()).add(UP if sa in ("TOP", "BOTTOM") else ACROSS)
+        for w, side in _ONE_SIDE.findall(t):
+            seen.setdefault(_PAIR_OF[w], set()).add(UP if side in ("TOP", "BOTTOM") else ACROSS)
+    out = {k: next(iter(v)) for k, v in seen.items() if len(v) == 1}
+    if len(seen) != len(out):
+        return {}
+    if len(out) == 1:  # the other pair lies across it
+        k, v = next(iter(out.items()))
+        out["EW" if k == "NS" else "NS"] = ACROSS if v == UP else UP
+    if out and out["NS"] == out["EW"]:
         return {}
     return out
 
 
-def axis_of(side: str) -> str:
-    """'up the page' for a top / bottom wall pair (spanning between them runs up the page)."""
-    return "up the page" if side in ("TOP", "BOTTOM") else "across the page"
-
-
 # '... SPAN(S) NORTH WALL TO SOUTH WALL OF THE WING' - a span named by the walls it runs between.
-SPAN_WALLS = re.compile(r"\b" + _CW + r"\s+(WALL|SIDE|FACE)S?\b((?:\s+OF\s+THE\s+[A-Z0-9 ]{1,25}?)?)\s+TO\s+(?:THE\s+)?"
-                        + _CW + r"\s+(WALL|SIDE|FACE)S?\b", re.I)
+SPAN_WALLS = re.compile(r"\b" + _CW + r"(\s+(?:WALL|SIDE|FACE)S?\b(?:\s+OF\s+THE\s+[A-Z0-9 ]{1,25}?)?\s+TO\s+"
+                        r"(?:THE\s+)?)" + _CW + r"(?=\s+(?:WALL|SIDE|FACE)S?\b)", re.I)
+
+
+def span_wall_phrases(text: str):
+    """(match, pair, swapped text) for each 'NORTH WALL TO SOUTH WALL' / 'EAST WALL TO WEST WALL'
+    phrase in text: the pair ('NS' / 'EW') it names, and the phrase with the other pair's walls."""
+    out = []
+    for m in SPAN_WALLS.finditer(text or ""):
+        a, mid, b = m.group(1).upper(), m.group(2), m.group(3).upper()
+        if _PAIR_OF[a] != _PAIR_OF[b] or a == b:
+            continue
+        new = ("WEST", "EAST") if _PAIR_OF[a] == "NS" else ("NORTH", "SOUTH")
+        out.append((m, _PAIR_OF[a], f"{new[0]}{mid}{new[1]}"))
+    return out
