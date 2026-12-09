@@ -911,6 +911,41 @@ BEARER_PLATE_NOTE = ("BEARERS BEAR ON 190 BLOCKWORK / SLAB EDGE VIA 90x45 F7 TP 
 _PIER_CTRS = re.compile(r"\s*(?:AT|@)\s*(?:MAX\.?\s*)?\d{3,4}\s*(?:mm\s*)?(?:MAX\.?\s*)?PIER\s+(?:CTRS|CENTRES)", re.I)
 
 
+_PIER_REF = re.compile(r"\b(P\d+)\b\s+((?:\d{3,4}\s*(?:MM\s*)?(?:DIA\w*|SQ\w*|X\s*\d{3,4})|MASS\s+CONC|BORED|SCREW|"
+                       r"BLOCK|PAD)[^.;:]*)", re.I)
+
+
+def referenced_piers(sheet: MarkupSheet, title: str) -> list[str]:
+    """A pier tag another item stands on ('BP2 ... ON P2 600 DIA MASS CONCRETE BORED PIER') but with
+    no schedule line of its own (31 Saw Mill Court: P2 only in the BP2 line) gets one, from the
+    fullest description given - placed after the other P lines. Returns warnings."""
+    have = {x.tag.strip().upper() for x in sheet.schedule}
+    texts = [f"{x.tag} {x.text}" for x in sheet.schedule] + [e.text or "" for e in sheet.elements] + list(sheet.notes)
+    found: dict[str, str] = {}
+    for t in texts:
+        for tag, spec in _PIER_REF.findall(t or ""):
+            tag = tag.upper()
+            spec = re.split(r"\s+-\s+|\s+\(|,\s+(?:AT|WITH|UNDER|ENDS?)\b", spec.strip())[0].strip(" -,")
+            if tag not in have and len(spec) > len(found.get(tag, "")):
+                found[tag] = spec
+    if not found:
+        return []
+    for tag, spec in sorted(found.items()):
+        text = spec.upper()
+        if "PIER" not in text:
+            text += " PIER"
+        if not re.search(r"\bTO\b|FOUNDED|INTO|\bON\b", text):  # the founding stratum the other piers state
+            m = next((re.search(r"PIERS?\s+((?:TO|FOUNDED\s+(?:ON|IN|INTO))\s+[A-Z][A-Z ]*)$", x.text.upper().strip(" ."))
+                      for x in sheet.schedule if re.fullmatch(r"P\d+", x.tag.strip().upper())), None)
+            if m:
+                text += " " + m.group(1).strip()
+        last_p = max((i for i, x in enumerate(sheet.schedule) if re.fullmatch(r"P\d+", x.tag.strip().upper())),
+                     default=-1)
+        sheet.schedule.insert(last_p + 1 if last_p >= 0 else len(sheet.schedule), ScheduleItem(tag=tag, text=text))
+    return [f"{title}: {', '.join(sorted(found))} named on the sheet but not in the schedule - added from the sheet's "
+            f"own description ({'; '.join(f'{k}: {v}' for k, v in sorted(found.items()))}) - engineer to confirm"]
+
+
 def bearer_spacing(sheet: MarkupSheet, title: str) -> list[str]:
     """Bearer schedule items give the bearer spacing, not the pier spacing ('AT 3000 PIER CTRS'
     is cut - the piers' spacing belongs with the piers)."""
@@ -1156,6 +1191,8 @@ def _make_sheet(kind: SheetKind, job: JobInput, pages, refs, result: JobResult, 
             aspect = 1.414
         result.sheet_warnings[kind] += engaged_piers(sheet, SHEET_TITLES[kind], aspect)
         result.sheet_warnings[kind] += bearer_spacing(sheet, SHEET_TITLES[kind])
+    if kind in (SheetKind.FOUNDATION, SheetKind.FOOTINGS, SheetKind.FLOOR):
+        result.sheet_warnings[kind] += referenced_piers(sheet, SHEET_TITLES[kind])
     # House style: schedules list only the member type and spacing - no notes.
     sheet.schedule = [s.model_copy(update={"text": short_spec(s.text)}) for s in sheet.schedule]
     result.sheet_warnings[kind] += stock.check(sheet.schedule, SHEET_TITLES[kind], job.office_rules or None)

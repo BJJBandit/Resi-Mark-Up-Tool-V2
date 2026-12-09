@@ -1287,3 +1287,22 @@ def test_garage_door_piers_in_masonry():
     assert "min 230" in O.masonry_door_piers(s, "W", "N3", "2400", "full")[0]
     assert "by the engineer" in O.masonry_door_piers(s, "W", "C3", "3000", "full")[0]
     assert O.masonry_door_piers(s, "W", "N3", "2700", "veneer") == []  # veneer, garage not said to be masonry
+
+
+def test_pier_named_by_another_item_is_scheduled():
+    """31 Saw Mill Court: BP2 'ON P2 600 DIA MASS CONCRETE BORED PIER' with no P2 in the schedule."""
+    from app.pipeline import referenced_piers
+    from app.schemas import Element, MarkupSheet, Point, ScheduleItem
+    pt = Point(x=0.1, y=0.1)
+    s = MarkupSheet.model_construct(schedule=[
+        ScheduleItem(tag="SF1", text="450W x 450 DEEP STRIP FOOTING"),
+        ScheduleItem(tag="P1", text="450 DIA BORED PIER TO SANDSTONE"),
+        ScheduleItem(tag="BP1", text="230x230 BRICK PIER TO MAX 1500 HIGH ON P1 450 DIA BORED PIER"),
+        ScheduleItem(tag="BP2", text="230x230 PIER MAX 1200 ON 350x350 PIER MAX 2400 TOTAL ON P2 600 DIA MASS "
+                                     "CONCRETE BORED PIER")],
+        elements=[Element(kind="callout", tag="", start=pt, end=pt, text="BP2 230X230 ON 350X350 TO MAX 2400 ON P2 "
+                          "600 DIA MASS CONCRETE - FOUNDED ON SANDSTONE. TYPICAL.")], notes=[])
+    w = referenced_piers(s, "F")
+    assert [x.tag for x in s.schedule] == ["SF1", "P1", "P2", "BP1", "BP2"] and "P2" in w[0]
+    assert s.schedule[2].text == "600 DIA MASS CONCRETE BORED PIER TO SANDSTONE"
+    assert referenced_piers(s, "F") == []  # scheduled now: nothing more
