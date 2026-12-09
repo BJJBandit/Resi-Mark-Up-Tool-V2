@@ -1361,3 +1361,47 @@ def test_strip_footing_pier_capacity_ok_and_not_stated():
     s.schedule[1] = s.schedule[1].model_copy(update={"text": "BORED PIER TO SANDSTONE"})
     item, w = calcs.strip_footing_piers(d, GeoStub(), s)
     assert item is None and "isn't stated" in w[0]
+
+
+def _garage_sheet(note):
+    from app.schemas import Element, MarkupSheet, Point, ScheduleItem
+
+    def m(tag, x1, y1, x2, y2):
+        return Element(kind="member", tag=tag, start=Point(x=x1, y=y1), end=Point(x=x2, y=y2), text="")
+    return MarkupSheet.model_construct(
+        schedule=[ScheduleItem(tag="S1", text="100 THICK SLAB SL82 TOP N25"),
+                  ScheduleItem(tag="SF1", text="450W x 450 DEEP STRIP FOOTING")],
+        elements=[m("S1", 0.1, 0.2, 0.3, 0.4), m("SF1", 0.1, 0.2, 0.3, 0.2), m("SF1", 0.1, 0.4, 0.3, 0.4),
+                  m("SF1", 0.1, 0.2, 0.1, 0.4)],
+        notes=["-SITE CLASS P (FILL > 0.4 M).", note, "-GROUNDWATER AT 1.4 M."])
+
+
+def test_garage_slab_on_fill_by_depth():
+    """31 Saw Mill Court: 'GARAGE SLAB ON ABOUT 2 M OF FILL - ENGINEER TO CONFIRM; CONSIDER A SUSPENDED SLAB.'
+    - office practice by fill depth instead of the open item."""
+    from app.pipeline import garage_slab_on_fill
+    s = _garage_sheet("-GARAGE SLAB ON ABOUT 2 M OF FILL - ENGINEER TO CONFIRM; CONSIDER A SUSPENDED SLAB. FILL TO "
+                      "AS 3798 LEVEL 1, 150 LAYERS, TOPSOIL STRIPPED.")
+    w = garage_slab_on_fill(s, "F")
+    assert "edge beams on bored piers" in w[0] and len(w) == 1  # three edges have SF1
+    assert not any("CONSIDER A SUSPENDED" in n for n in s.notes)
+    assert s.notes[:2] == ["-SITE CLASS P (FILL > 0.4 M).", "-GROUNDWATER AT 1.4 M."]
+    assert s.notes[-1].startswith("-S1 GARAGE SLAB ON ABOUT 2.0 M OF FILL: FILL PLACED AND COMPACTED TO AS 3798 LEVEL 1")
+    assert "EDGE BEAMS" in s.notes[-1] and "P1 BORED PIERS" in s.notes[-1]
+    assert garage_slab_on_fill(s, "F") == []  # done: nothing more
+
+    s = _garage_sheet("-GARAGE SLAB ON 600 MM OF FILL - ENGINEER TO CONFIRM.")
+    garage_slab_on_fill(s, "F")
+    assert "COMPACTION CERTIFICATE" in s.notes[-1] and "EDGE BEAMS" not in s.notes[-1]
+
+    s = _garage_sheet("-GARAGE SLAB ON ABOUT 2.6 M OF FILL - ENGINEER TO CONFIRM.")
+    w = garage_slab_on_fill(s, "F")
+    assert "SUSPENDED REINFORCED CONCRETE SLAB" in s.notes[-1] and "by the engineer" in w[0]
+    assert s.schedule[0].text.startswith("SUSPENDED REINFORCED SLAB")
+
+    s = _garage_sheet("-GARAGE SLAB ON UNCONTROLLED FILL - ENGINEER TO CONFIRM.")
+    garage_slab_on_fill(s, "F")
+    assert "OVER UNCONTROLLED FILL: SUSPENDED" in s.notes[-1]
+
+    s = _garage_sheet("-GARAGE SLAB 100 THICK SL82 TOP.")  # no fill named: untouched
+    assert garage_slab_on_fill(s, "F") == [] and len(s.notes) == 3

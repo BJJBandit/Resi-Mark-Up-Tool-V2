@@ -946,6 +946,93 @@ def referenced_piers(sheet: MarkupSheet, title: str) -> list[str]:
             f"own description ({'; '.join(f'{k}: {v}' for k, v in sorted(found.items()))}) - engineer to confirm"]
 
 
+# A garage / carport slab on deep fill (office practice by fill depth): to 1.0 m a slab on fill compacted
+# to AS 3798 Level 1; to 2.0 m that, with its edges on edge beams on bored piers; over 2.0 m or on
+# uncontrolled fill a suspended slab on beams and piers, by the engineer.
+SLAB_FILL_LEVEL1_MM, SLAB_FILL_EDGE_MM = 1000.0, 2000.0
+_FILL_DEPTH = re.compile(r"(\d+(?:\.\d+)?)\s*(M|MM)\b\s+(?:OF\s+)?(?:[A-Z]+\s+){0,2}?FILL|FILL\b[^.;]{0,30}?"
+                         r"(?:UP\s+TO\s+|ABOUT\s+|TO\s+)?(\d+(?:\.\d+)?)\s*(M|MM)\b(?:\s+DEEP)?", re.I)
+_LEVEL1 = ("FILL PLACED AND COMPACTED TO AS 3798 LEVEL 1 (MAX 150 LAYERS, TOPSOIL AND ORGANICS STRIPPED), "
+           "GEOTECHNICAL INSPECTION AND A COMPACTION CERTIFICATE BEFORE THE SLAB IS POURED")
+_SLAB_FILL_OURS = re.compile(r"COMPACTION CERTIFICATE|FILL AS FORMWORK ONLY", re.I)
+
+
+def _sentences(t: str) -> list[str]:
+    return [x for x in re.split(r"(?<=\.)\s+", t or "") if x.strip()]
+
+
+def garage_slab_on_fill(sheet: MarkupSheet, title: str) -> list[str]:
+    """A slab the sheet says sits on fill (31 Saw Mill Court: 'GARAGE SLAB ON ABOUT 2 M OF FILL - ENGINEER
+    TO CONFIRM; CONSIDER A SUSPENDED SLAB'): the open item is replaced by the office practice for the
+    deepest fill stated - Level 1 compacted fill (to 1.0 m), plus edge beams on bored piers (to 2.0 m), or
+    a suspended slab on beams and piers by the engineer (over 2.0 m, or uncontrolled fill). Returns
+    warnings."""
+    slabs = [x.tag.strip().upper() for x in sheet.schedule if re.fullmatch(r"S\d+", x.tag.strip().upper())]
+    if not slabs:
+        return []
+    texts = list(sheet.notes) + [e.text or "" for e in sheet.elements if e.kind == "callout"]
+    if any(_SLAB_FILL_OURS.search(t) for t in texts):
+        return []
+    depth, uncontrolled, tag = 0.0, False, None
+    for t in texts:
+        for sent in _sentences(t.upper()):
+            if "FILL" not in sent or not re.search(r"SLAB|GARAGE|CARPORT", sent):
+                continue
+            for a, ua, b, ub in _FILL_DEPTH.findall(sent):
+                v, u = (a, ua) if a else (b, ub)
+                mm = float(v) * (1000 if u == "M" else 1)
+                if 200 <= mm <= 10000:
+                    depth = max(depth, mm)
+            uncontrolled |= bool(re.search(r"UNCONTROLLED|NOT\s+CONTROLLED", sent))
+            tag = tag or next((x for x in re.findall(r"\b(S\d+)\b", sent) if x in slabs), None)
+    if not depth and not uncontrolled:
+        return []
+    tag = tag or next((x.tag.strip().upper() for x in sheet.schedule if x.tag.strip().upper() in slabs
+                       and re.search(r"GARAGE|CARPORT", x.text, re.I)), slabs[0])
+    d = f"ABOUT {depth / 1000:.1f} M OF FILL" if depth else "UNCONTROLLED FILL"
+    if uncontrolled or depth > SLAB_FILL_EDGE_MM:
+        band = "suspended slab on beams and piers, by the engineer"
+        note = (f"-{tag} GARAGE SLAB OVER {d}: SUSPENDED REINFORCED CONCRETE SLAB ON BEAMS AND P1 BORED PIERS TO "
+                "THE FOUNDING STRATUM, THE FILL AS FORMWORK ONLY - SLAB THICKNESS, REINFORCEMENT AND BEAM / PIER "
+                "LAYOUT BY THE ENGINEER.")
+        for i, x in enumerate(sheet.schedule):
+            if x.tag.strip().upper() == tag:
+                sheet.schedule[i] = x.model_copy(update={"text": "SUSPENDED REINFORCED SLAB ON BEAMS AND P1 PIERS - "
+                                                                 "BY ENGINEER"})
+    elif depth > SLAB_FILL_LEVEL1_MM:
+        band = "slab on Level 1 fill with its edges on edge beams on bored piers"
+        note = (f"-{tag} GARAGE SLAB ON {d}: {_LEVEL1}; SLAB EDGES ON 450 x 450 EDGE BEAMS (4/L11TM TOP AND "
+                "BOTTOM) ON P1 BORED PIERS TO THE FOUNDING STRATUM AT CORNERS, DOOR JAMBS AND MAX 3000 CTRS; "
+                "ISOLATION JOINT (10 ABELFLEX AND MASTIC) TO THE HOUSE FOOTINGS / BASE WALL.")
+    else:
+        band = "slab on Level 1 compacted fill"
+        note = (f"-{tag} GARAGE SLAB ON {d}: {_LEVEL1}; ISOLATION JOINT (10 ABELFLEX AND MASTIC) TO THE HOUSE "
+                "FOOTINGS / BASE WALL.")
+
+    def open_item(sent):  # Claude's 'engineer to confirm / consider a suspended slab' and its fill spec
+        u = sent.upper()
+        return "FILL" in u and (re.search(r"SLAB|GARAGE|CARPORT", u) and re.search(r"CONFIRM|CONSIDER|ENGINEER", u)
+                                or "3798" in u)
+    kept = []
+    for n in sheet.notes:
+        rest = " ".join(x for x in _sentences(n) if not open_item(x)).strip()
+        if rest and rest not in ("-", "."):
+            kept.append(rest if rest.startswith("-") or not n.startswith("-") else "-" + rest)
+    sheet.notes = kept + [note]
+    sheet.elements = [e.model_copy(update={"text": " ".join(x for x in _sentences(e.text) if not open_item(x))})
+                      if e.kind == "callout" and e.text and any(open_item(x) for x in _sentences(e.text)) else e
+                      for e in sheet.elements]
+    sheet.elements = [e for e in sheet.elements if not (e.kind == "callout" and not (e.text or "").strip())]
+    out = [f"{title}: {tag} on {d.lower()} - {band} (office practice by fill depth, engineer to confirm)"]
+    if "edge beams" in band:
+        edges = [e for e in sheet.elements if e.kind == "member" and re.fullmatch(r"(SF|EB)\d+", e.tag.strip().upper())
+                 and on_slab_edge(e.start, e.end, slab_boxes(sheet))]
+        if len(edges) < 3:
+            out.append(f"{title}: {tag} edges need edge beams on P1 piers - only {len(edges)} edge(s) of the slab have "
+                       "a strip footing / edge beam drawn")
+    return out
+
+
 def bearer_spacing(sheet: MarkupSheet, title: str) -> list[str]:
     """Bearer schedule items give the bearer spacing, not the pier spacing ('AT 3000 PIER CTRS'
     is cut - the piers' spacing belongs with the piers)."""
@@ -1193,6 +1280,8 @@ def _make_sheet(kind: SheetKind, job: JobInput, pages, refs, result: JobResult, 
         result.sheet_warnings[kind] += bearer_spacing(sheet, SHEET_TITLES[kind])
     if kind in (SheetKind.FOUNDATION, SheetKind.FOOTINGS, SheetKind.FLOOR):
         result.sheet_warnings[kind] += referenced_piers(sheet, SHEET_TITLES[kind])
+    if kind in (SheetKind.FOUNDATION, SheetKind.FOOTINGS):
+        result.sheet_warnings[kind] += garage_slab_on_fill(sheet, SHEET_TITLES[kind])
     # House style: schedules list only the member type and spacing - no notes.
     sheet.schedule = [s.model_copy(update={"text": short_spec(s.text)}) for s in sheet.schedule]
     result.sheet_warnings[kind] += stock.check(sheet.schedule, SHEET_TITLES[kind], job.office_rules or None)

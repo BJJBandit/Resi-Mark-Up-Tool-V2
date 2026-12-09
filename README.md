@@ -505,6 +505,13 @@ hold even if Claude slips:
   called a non-loadbearing skirt unless the drawings say so (office rule). Office practice: brick
   veneer on the new work runs the full perimeter of the enclosed building, excluding decks,
   verandahs, ramps and open areas, with the strip footing under all of it.
+- **Garage / carport slab on fill**: where the footing sheet says a slab sits on fill, the open item
+  ('ENGINEER TO CONFIRM; CONSIDER A SUSPENDED SLAB') is replaced by the office practice for the
+  deepest fill stated: to 1.0 m a slab on AS 3798 Level 1 compacted fill (inspection and compaction
+  certificate before the pour, isolation joint to the house); to 2.0 m that with the slab edges on
+  edge beams on P1 bored piers (warned if fewer than three edges have one drawn); over 2.0 m or on
+  uncontrolled fill a suspended slab on beams and piers, by the engineer (the slab's schedule line
+  says so). With no fill depth stated nothing is changed.
 - **Span directions in callouts**: a callout naming the walls a member spans between ('TRUSSES
   SPAN NORTH WALL TO SOUTH WALL OF THE WING') is checked against the member it points at as drawn
   (the tag it names nearest its anchor, else the nearest spanning member when those near it all run
