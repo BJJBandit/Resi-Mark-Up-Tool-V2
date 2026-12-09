@@ -841,3 +841,109 @@ def skew_walls(geo: Geometry, max_thick: float = 15.0) -> list[tuple[pymupdf.Poi
     out = [(a, b) for a, b, _ in walls if abs(b - a) >= 40]
     geo.__dict__.setdefault("_cache", {})["skew_walls"] = out
     return out
+
+
+# ---------------------------------------------------------------------------
+# The architect's roof lines: the dashed eaves outline, ridges and hips / valleys drawn on the
+# floor plan (each dash a separate short line in the PDF).
+# ---------------------------------------------------------------------------
+
+ROOF_DASH_MIN, ROOF_DASH_MAX = 1.5, 12.0  # pt: one dash
+ROOF_GAP_MIN, ROOF_GAP_MAX = 1.0, 8.0  # pt: between dashes
+ROOF_RUN_MIN_DASHES, ROOF_RUN_MIN_PT = 5, 40.0
+ROOF_JOIN_PT = 20.0  # a ridge / eave this close to a hip end belongs to the roof
+
+
+def _dashed_runs(page: pymupdf.Page) -> list[tuple[int, pymupdf.Point, pymupdf.Point]]:
+    """Dashed lines (equal dashes, regular gaps) at 0 / 45 / 90 / 135 degrees: (angle, a, b)."""
+    from collections import defaultdict
+    groups: dict = defaultdict(list)
+    m = page.rotation_matrix
+    for g in page.get_drawings():
+        col = g.get("color")
+        if col and max(col) - min(col) > 0.15:
+            continue
+        for it in g["items"]:
+            if it[0] != "l":
+                continue
+            a, b = it[1] * m, it[2] * m
+            ln = abs(b - a)
+            if not ROOF_DASH_MIN <= ln <= ROOF_DASH_MAX:
+                continue
+            ang = math.degrees(math.atan2(b.y - a.y, b.x - a.x)) % 180
+            k = min((0, 45, 90, 135, 180), key=lambda t: abs(t - ang))
+            if abs(k - ang) > 2:
+                continue
+            k %= 180
+            u = pymupdf.Point(math.cos(math.radians(k)), math.sin(math.radians(k)))
+            off = -a.x * u.y + a.y * u.x
+            t0, t1 = sorted((a.x * u.x + a.y * u.y, b.x * u.x + b.y * u.y))
+            groups[(k, round(off * 2) / 2)].append((t0, t1, ln))
+    out = []
+    for (k, off), ds in groups.items():
+        u = pymupdf.Point(math.cos(math.radians(k)), math.sin(math.radians(k)))
+        n = pymupdf.Point(-u.y, u.x)
+        ds.sort()
+
+        def flush(run):
+            if len(run) >= ROOF_RUN_MIN_DASHES and run[-1][1] - run[0][0] >= ROOF_RUN_MIN_PT:
+                out.append((k, n * off + u * run[0][0], n * off + u * run[-1][1]))
+
+        run = [ds[0]]
+        for x in ds[1:]:
+            if ROOF_GAP_MIN < x[0] - run[-1][1] < ROOF_GAP_MAX and abs(x[2] - run[-1][2]) < 0.5:
+                run.append(x)
+            else:
+                flush(run)
+                run = [x]
+        flush(run)
+    r = page.rect
+    return [(k, a, b) for k, a, b in out if r.contains(a) and r.contains(b)]
+
+
+def roof_lines(page: pymupdf.Page) -> dict[str, list[tuple[pymupdf.Point, pymupdf.Point]]]:
+    """{'eaves': [...], 'ridges': [...], 'hips': [...]} read from the dashed roof lines on a plan.
+    Hips / valleys are the 45 degree dashed lines; a square dashed line belongs to the roof if it
+    is long (150 pt+) or meets a hip end; it is an eave if no parallel roof line lies beyond it
+    over the same stretch, else a ridge. Empty when the plan has no dashed hips."""
+    runs = _dashed_runs(page)
+    hips = [(a, b) for k, a, b in runs if k in (45, 135)]
+    if not hips:
+        return {"eaves": [], "ridges": [], "hips": []}
+    ends = [p for a, b in hips for p in (a, b)]
+    sq = [(k, a, b) for k, a, b in runs if k in (0, 90)
+          and (abs(b - a) >= 150 or any(min(abs(p - a), abs(p - b)) <= ROOF_JOIN_PT for p in ends))]
+    eaves, ridges = [], []
+    for k, a, b in sq:
+        c = a.y if k == 0 else a.x
+        lo, hi = (a.x, b.x) if k == 0 else (a.y, b.y)
+        lo, hi = min(lo, hi), max(lo, hi)
+        before = after = False
+        for k2, a2, b2 in sq:
+            if k2 != k or (a2, b2) == (a, b):
+                continue
+            c2 = a2.y if k == 0 else a2.x
+            lo2, hi2 = (a2.x, b2.x) if k == 0 else (a2.y, b2.y)
+            if min(hi, max(lo2, hi2)) - max(lo, min(lo2, hi2)) <= 10:
+                continue  # no common stretch
+            if c2 < c - 5:
+                before = True
+            elif c2 > c + 5:
+                after = True
+        (ridges if before and after else eaves).append((a, b))
+    return {"eaves": eaves, "ridges": ridges, "hips": hips}
+
+
+def under_roof(p: pymupdf.Point, eaves: list[tuple[pymupdf.Point, pymupdf.Point]], tol: float = 3.0) -> bool:
+    """A point inside the eaves outline: an eave line beyond it in all four directions."""
+    up = down = left = right = False
+    for a, b in eaves:
+        if abs(a.y - b.y) < 0.5:  # horizontal eave
+            if min(a.x, b.x) - tol <= p.x <= max(a.x, b.x) + tol:
+                up |= a.y <= p.y + tol
+                down |= a.y >= p.y - tol
+        else:
+            if min(a.y, b.y) - tol <= p.y <= max(a.y, b.y) + tol:
+                left |= a.x <= p.x + tol
+                right |= a.x >= p.x - tol
+    return up and down and left and right

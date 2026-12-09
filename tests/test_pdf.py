@@ -1031,3 +1031,54 @@ def test_pier_hole_cutting_strip_footing_is_named():
     out = P._pier_clashes(sh, pg, 100, "FOOTINGS")
     cut = [o for o in out if "cut into the strip footing" in o]
     assert cut and "(1)" in cut[0] and "BP1 226 mm from SF1" in cut[0], out
+
+
+def _dashed(page, a, b, dash=9.0, gap=5.5):
+    """A dashed line drawn as separate short lines, as architects' PDFs do."""
+    import math
+    import pymupdf
+    a, b = pymupdf.Point(a), pymupdf.Point(b)
+    L = abs(b - a)
+    u = (b - a) / L
+    t = 0.0
+    while t + dash <= L:
+        page.draw_line(a + u * t, a + u * (t + dash), color=(0, 0, 0), width=0.36)
+        t += dash + gap
+
+
+def _hip_roof_page():
+    """31 Saw Mill Court's main roof: eaves 122-836 x 196-522, ridge at y 358 from 274 to 672,
+    hips to the four corners (the deck is under the east hip end)."""
+    import pymupdf
+    pg = pymupdf.open().new_page(width=1190, height=842)
+    for a, b in (((122, 196), (836, 196)), ((836, 196), (836, 522)), ((122, 522), (836, 522)),
+                 ((122, 196), (122, 522)), ((274, 358), (672, 358)), ((122, 196), (274, 348)),
+                 ((122, 522), (276, 368)), ((836, 196), (682, 350)), ((836, 522), (682, 368))):
+        _dashed(pg, a, b)
+    return pg
+
+
+def test_roof_lines_read_from_dashed_plan_lines():
+    from app.snap import roof_lines
+    from app import pdf as P
+    pg = _hip_roof_page()
+    r = roof_lines(pg)
+    assert len(r["eaves"]) == 4 and len(r["ridges"]) == 1 and len(r["hips"]) == 4
+    (a, b), = r["ridges"]
+    assert abs(a.y - 358) < 1 and 270 < min(a.x, b.x) < 290 and 655 < max(a.x, b.x) < 675
+    note = P._roof_note(pg)
+    assert "RIDGE" in note and "EAVES" in note and "HIPS" in note
+
+
+def test_deck_beam_past_the_eaves_is_named():
+    """Saw Mill: VB1 / C1 at the deck edge (x 857, y 533) are past the eaves (836, 522); on the
+    wall lines (812, 497) they are under the roof."""
+    from app import pdf as P
+    pg = _hip_roof_page()
+    els = [_el("member", "VB1", 728, 533, 857, 533), _el("member", "VB1", 857, 354, 857, 533),
+           _el("column", "C1", 857, 533), _el("column", "C1", 728, 533)]
+    out = P._outside_eaves(_sheet(els), pg, "ROOF")
+    assert out and "C1, VB1 (4)" in out[0], out
+    els = [_el("member", "VB1", 728, 497, 812, 497), _el("member", "VB1", 812, 354, 812, 497),
+           _el("column", "C1", 812, 497)]
+    assert P._outside_eaves(_sheet(els), pg, "ROOF") == []

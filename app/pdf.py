@@ -21,6 +21,8 @@ from .elevation import find_openings as find_elevation_openings
 from .lintel_check import check_lintels, find_openings
 from .snap import (
     skew_walls,
+    roof_lines,
+    under_roof,
     BEAM_TAGS,
     FOOTING_TAGS,
     SPAN_TAGS,
@@ -66,6 +68,7 @@ class PageImage:
     label: str = ""  # where it came from when several sets were uploaded, e.g. "Set B.pdf page 3"
     scale_note: str = ""  # e.g. "1:100 - 1000 mm on site = 0.0238 of the image width ..."
     outline_note: str = ""  # measured building outline on a plan, e.g. "16.3 m across x 8.9 m up the page"
+    roof_note: str = ""  # the architect's dashed roof lines (eaves, ridges, hips) read from a plan
 
 
 DIM_WORD = re.compile(r"^\d{3,5}$|^\d{1,2}\.\d{2,3}$")  # 4030, 11.25 (levels)
@@ -218,6 +221,27 @@ def _outline_note(page: pymupdf.Page) -> str:
             f"up / down the page; the shorter direction is {short}")
 
 
+def _roof_note(page: pymupdf.Page) -> str:
+    """The architect's roof as drawn on a plan (dashed eaves outline, ridges, hips / valleys), in
+    0-1 image coordinates, so the roof sheet follows the architect's roof form."""
+    try:
+        r = roof_lines(page)
+    except Exception:
+        return ""
+    if not r["hips"] or len(r["eaves"]) < 3:
+        return ""
+    w, h = page.rect.width, page.rect.height
+
+    def seg(a, b):
+        return f"({a.x / w:.3f},{a.y / h:.3f})-({b.x / w:.3f},{b.y / h:.3f})"
+
+    return ("dashed roof lines drawn on this plan (the architect's roof): EAVES / roof edge "
+            + "; ".join(seg(a, b) for a, b in r["eaves"])
+            + (". RIDGE " + "; ".join(seg(a, b) for a, b in r["ridges"]) if r["ridges"] else "")
+            + ". HIPS / VALLEYS " + "; ".join(seg(a, b) for a, b in r["hips"])
+            + ". Hip ends are where the hips meet a ridge end; everything inside the eaves is under that roof")
+
+
 def render_pages(pdf_bytes: bytes, page_numbers: list[int] | None = None) -> list[PageImage]:
     doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
     numbers = page_numbers or list(range(1, doc.page_count + 1))
@@ -239,6 +263,7 @@ def render_pages(pdf_bytes: bytes, page_numbers: list[int] | None = None) -> lis
                     dims=_dimension_text(page),
                     scale_note=_scale_note(page),
                     outline_note=_outline_note(page),
+                    roof_note=_roof_note(page),
                 )
             )
         if sum(len(p.jpeg) for p in out) <= IMAGE_BUDGET_BYTES:
@@ -2736,6 +2761,32 @@ def _pier_clashes(sheet: MarkupSheet, page: pymupdf.Page, scale: int | None, tit
     return out
 
 
+def _outside_eaves(sheet: MarkupSheet, page: pymupdf.Page, title: str) -> list[str]:
+    """Verandah beams and posts the architect's roof does not cover: outside the dashed eaves
+    outline on the plan (e.g. a deck beam set on the deck edge past the eaves)."""
+    r = roof_lines(page)
+    if not r["hips"] or len(r["eaves"]) < 3:
+        return []
+    w, h = page.rect.width, page.rect.height
+    bad = []
+    for e in sheet.elements:
+        if e.kind == "column" and _prefix(e.tag) == "C":
+            pts = [pymupdf.Point(e.start.x * w, e.start.y * h)]
+        elif e.kind == "member" and _prefix(e.tag) == "VB":
+            a, b = pts_of(e, w, h)
+            pts = [a, b, (a + b) / 2]
+        else:
+            continue
+        if not all(under_roof(p, r["eaves"]) for p in pts):
+            bad.append(e.tag.strip())
+    if not bad:
+        return []
+    names = sorted(set(bad))
+    return [f"{title}: {', '.join(names)} ({len(bad)}) outside the architect's roof (the dashed eaves outline on the "
+            "plan) - under the roof the verandah beams / posts go on the line of the external walls, set in "
+            "from the eaves; check against the architectural roof plan"]
+
+
 def pts_of(e: Element, w: float, h: float) -> tuple[pymupdf.Point, pymupdf.Point]:
     return pymupdf.Point(e.start.x * w, e.start.y * h), pymupdf.Point(e.end.x * w, e.end.y * h)
 
@@ -3521,6 +3572,11 @@ def _markup_sheet(out, src, meta: SheetMeta, kind: SheetKind, sheet: MarkupSheet
             warnings += _pier_clashes(sheet, src[idx], drawing_scale(src[idx])[0], SHEET_TITLES[kind])
         except Exception as e:
             warnings.append(f"{dwg_no}: overlapping piers not checked ({e})")
+    if kind == SheetKind.ROOF:
+        try:
+            warnings += _outside_eaves(sheet, src[idx], SHEET_TITLES[kind])
+        except Exception as e:
+            warnings.append(f"{dwg_no}: roof beams / posts not checked against the architect's roof ({e})")
     try:
         scale_ = drawing_scale(src[idx])[0]
         warnings += _spacing_check(sheet, src[idx], scale_, SHEET_TITLES[kind])
