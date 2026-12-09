@@ -613,6 +613,11 @@ hold even if Claude slips:
   with the page, and the roof brief asks for trusses square to the ridge, truncated girders where
   the hips meet the ridge ends, and deck / verandah beams on the external wall lines inside the
   eaves. Verandah beams and posts on the roof sheet outside the eaves outline are warned.
+- **Bearers at their centres, engaged piers where they land**: on the footing / floor sheet the
+  bearers running one way are set out from the perimeter wall at their scheduled centres
+  ('AT MAX 1800 CTRS'; the last bay takes the remainder; two on one line become one) with
+  their piers, unless that would leave a bay over the centres. Engaged piers are then kept only
+  at bearer ends (and under wall point loads); the rest are the typical base-wall note.
 - **Piers and columns match on every sheet**: columns are placed as on the first plan sheet
   that has them (footings first). Double studs / columns that sheet lacks are pooled from the
   wall and roof sheets (a roof one within 300 mm of the wall one with the same tag is the same
