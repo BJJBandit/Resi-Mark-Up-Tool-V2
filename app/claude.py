@@ -362,6 +362,7 @@ def _page_blocks(pages: list[PageImage], cache: bool = True) -> list[dict]:
                 f"(image {p.width}x{p.height}px) ---\nExtracted text:\n{p.text[:4000] or '(none)'}"
                 + (f"\nDrawing scale: {p.scale_note}" if p.scale_note else "")
                 + (f"\nIf this is a floor plan, measured from its walls: {p.outline_note}" if p.outline_note else "")
+                + (f"\nRoof read from the plan's dashed lines: {p.roof_note}" if p.roof_note else "")
                 + (f"\nWritten dimensions / levels with position on this image (x,y 0-1; 'v' = written "
                    f"vertically):\n{p.dims}" if p.dims else ""),
             }
@@ -586,6 +587,15 @@ SHEET_BRIEFS: dict[SheetKind, str] = {
         "underpurlins, verandah beams VB, columns C, double studs DS at beam supports. "
         "If the main roof is trusses, note that they are by the truss manufacturer and show "
         "the assumed truss span direction with a span arrow - do not detail trusses. "
+        "FOLLOW THE ARCHITECT'S ROOF: the roof plan / elevations and the dashed roof lines on the floor "
+        "plan (eaves outline, ridges, hips, valleys - listed with the page where read). Trusses / rafters "
+        "span square to the ridge. At each hip end the truncated girder (T2) goes across the building where "
+        "the hips meet the ridge end, spanning between the external walls, with hip jacks / truncated "
+        "trusses from it to the end wall - not on an internal or deck wall line. A deck, porch or "
+        "verandah inset under the main roof is carried by verandah beams VB on the line of the external "
+        "walls continued (set in from the eaves by the overhang) with posts C at their corners / ends - "
+        "never at the deck edge past the eaves; every VB and post sits INSIDE the eaves outline. "
+        "A separate lower roof (a wing with its own hips) gets its own truss layout. "
         "Schedule = 'ROOF FRAMING SCHEDULE:'. Classification: AS4055 wind class."
     ),
     SheetKind.WALLS: (

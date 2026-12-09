@@ -608,6 +608,11 @@ hold even if Claude slips:
   the nearest member (bearer, beam, edge beam, verandah beam ...) or wall line within 6 pt,
   keeping their spacing along it. Points with nothing nearby stay put. Runs last, after
   the members have snapped.
+- **The roof follows the architect's roof**: the dashed roof lines on the plan (eaves outline,
+  ridges, hips / valleys - each dash a separate line in the PDF) are read and given to Claude
+  with the page, and the roof brief asks for trusses square to the ridge, truncated girders where
+  the hips meet the ridge ends, and deck / verandah beams on the external wall lines inside the
+  eaves. Verandah beams and posts on the roof sheet outside the eaves outline are warned.
 - **Piers and columns match on every sheet**: columns are placed as on the first plan sheet
   that has them (footings first). Double studs / columns that sheet lacks are pooled from the
   wall and roof sheets (a roof one within 300 mm of the wall one with the same tag is the same
