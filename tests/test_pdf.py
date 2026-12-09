@@ -1082,3 +1082,36 @@ def test_deck_beam_past_the_eaves_is_named():
     els = [_el("member", "VB1", 728, 497, 812, 497), _el("member", "VB1", 812, 354, 812, 497),
            _el("column", "C1", 812, 497)]
     assert P._outside_eaves(_sheet(els), pg, "ROOF") == []
+
+
+def test_bearers_set_out_at_1800_and_engaged_piers_at_their_ends():
+    """31 Saw Mill Court: B1 'AT MAX 1800 CTRS' drawn at 1790 / 1290 / 1320 / 1230 from the north
+    wall, engaged piers all along the walls. Set out from the north wall at 1800: 4 bearers (two
+    merged), the BP piers go with them, and only the bearer-end engaged piers stay."""
+    import pymupdf
+    from app import pdf as P
+    pg = pymupdf.open().new_page(width=1190, height=842)
+    # 1:100: 1800 mm = 51.0 pt. North wall y 200, south wall y 200 + 8270 mm = 434.4
+    mm = 72 / 25.4 / 100
+    N, S = 200.0, 200.0 + 8270 * mm
+    ys = [N + d * mm for d in (1790, 3080, 4400, 5630, 7000)]
+    els = [_el("member", "SF1", 100, N, 700, N), _el("member", "SF1", 100, S, 700, S),
+           _el("member", "SF1", 100, N, 100, S), _el("member", "SF1", 700, N, 700, S)]
+    els += [_el("member", "B1", 100, y, 700, y) for y in ys]
+    els += [_el("pier", "BP1", 400, y) for y in ys]
+    els += [_el("pier", "EP1", x, y) for y in ys for x in (100, 700)]
+    els += [_el("pier", "EP1", x, N) for x in (180, 260, 340)]  # along the north wall: no bearer lands
+    sh = _sheet(els, [("B1", "2/240x45 F7 TP CONTINUOUS BEARER AT MAX 1800 CTRS"), ("SF1", "450W STRIP"),
+                      ("BP1", "230x230 BRICK PIER"), ("EP1", "ENGAGED PIER")])
+    out = P._bearer_grid(sh, pg, 100, "FOOTINGS")
+    assert out and "1800 ctrs" in out[0] and "merged" in out[0], out
+    rows = sorted(round((e.start.y * 842 - N) / mm) for e in sh.elements if e.tag == "B1")
+    assert rows == [1800, 3600, 5400, 7200], rows
+    bp = sorted(round((e.start.y * 842 - N) / mm) for e in sh.elements if e.tag == "BP1")
+    assert set(bp) == {1800, 3600, 5400, 7200}
+    P._align_engaged_piers(sh, pg.rect)
+    out = P._engaged_piers_at_bearer_ends(sh, pg, 100, "FOOTINGS")
+    assert out and "removed" in out[0]
+    eps = sorted((round(e.start.x * 1190), round((e.start.y * 842 - N) / mm)) for e in sh.elements if e.tag == "EP1")
+    assert [y for x, y in eps if x == 100] == [1800, 3600, 5400, 7200], eps
+    assert not any(y == 0 for x, y in eps)

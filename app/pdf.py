@@ -1757,6 +1757,142 @@ def _align_engaged_piers(sheet: MarkupSheet, rect: pymupdf.Rect) -> int:
     return moved
 
 
+BEARER_GRID_TOL = 1.1  # a bay may come out this much over the scheduled bearer centres
+
+
+def _bearer_grid(sheet: MarkupSheet, page: pymupdf.Page, scale: int | None, title: str) -> list[str]:
+    """Bearers at their scheduled centres (office practice: 'B1 ... AT 1800 CTRS', so the engaged
+    piers they land on are 1800 apart): the bearers running one way are set out from the perimeter
+    wall on one side at exactly the scheduled centres, the last bay taking the remainder. Each
+    bearer moves to the nearest set-out line (two on one line become one, over both lengths) and
+    the piers on it go with it. Left as drawn when that would leave a bay over the centres or move
+    a bearer by most of a bay."""
+    if not scale:
+        return []
+    w, h = page.rect.width, page.rect.height
+    per_mm = mm_to_pt(1, scale)
+    specs = {s.tag.strip().upper(): s.text for s in sheet.schedule}
+    out = []
+    for horiz in (True, False):
+        rows = []
+        for k, e in enumerate(sheet.elements):
+            if e.kind != "member" or not re.fullmatch(r"B\d+", e.tag.strip().upper()):
+                continue
+            a, b = pts_of(e, w, h)
+            if (abs(b.x - a.x) >= abs(b.y - a.y)) != horiz:
+                continue
+            c = (a.y + b.y) / 2 if horiz else (a.x + b.x) / 2
+            lo, hi = sorted((a.x, b.x) if horiz else (a.y, b.y))
+            rows.append([c, lo, hi, k])
+        if len(rows) < 2:
+            continue
+        ctrs = [float(m.group(1)) for k in {r[3] for r in rows}
+                for m in [_CTRS.search(specs.get(sheet.elements[k].tag.strip().upper(), "")
+                                       or sheet.elements[k].text)] if m]
+        if not ctrs:
+            continue
+        step = min(ctrs) * per_mm
+        walls = []
+        for e in sheet.elements:
+            if e.kind == "member" and _prefix(e.tag) in ("SF", "EB"):
+                a, b = pts_of(e, w, h)
+                if (abs(b.x - a.x) >= abs(b.y - a.y)) == horiz:
+                    lo, hi = sorted((a.x, b.x) if horiz else (a.y, b.y))
+                    walls.append(((a.y + b.y) / 2 if horiz else (a.x + b.x) / 2, lo, hi))
+        rows.sort()
+
+        def overlap(lo, hi, lo2, hi2):
+            return min(hi, hi2) - max(lo, lo2) > 0.5 * min(hi - lo, hi2 - lo2)
+
+        first, last = rows[0], rows[-1]
+        before = [c for c, lo, hi in walls if c < first[0] - 2 and overlap(first[1], first[2], lo, hi)]
+        after = [c for c, lo, hi in walls if c > last[0] + 2 and overlap(last[1], last[2], lo, hi)]
+        if not before or not after:
+            continue
+        for start, far, sign in ((max(before), min(after), 1), (min(after), max(before), -1)):
+            targets, t = [], start + sign * step
+            while (far - t) * sign > 300 * per_mm:
+                targets.append(t)
+                t += sign * step
+            if not targets:
+                break
+            assign: dict[int, list] = {}
+            for r in rows:
+                j = min(range(len(targets)), key=lambda j: abs(targets[j] - r[0]))
+                assign.setdefault(j, []).append(r)
+            if len(assign) < len(targets) or any(abs(targets[j] - r[0]) > 0.9 * step
+                                                for j, rs in assign.items() for r in rs):
+                continue
+            new = [(targets[j], min(r[1] for r in rs), max(r[2] for r in rs), rs) for j, rs in assign.items()]
+            lines = [(c, lo, hi) for c, lo, hi, _ in new] + walls
+            ok = True
+            for c, lo, hi, _ in new:
+                for side in (-1, 1):
+                    near = [abs(c2 - c) for c2, lo2, hi2 in lines
+                            if (c2 - c) * side > 2 and overlap(lo, hi, lo2, hi2)]
+                    if near and min(near) > step * BEARER_GRID_TOL:
+                        ok = False
+            if not ok:
+                continue
+            if all(len(rs) == 1 and abs(c - rs[0][0]) < 0.05 * step for c, _, _, rs in new):
+                break  # already at the centres
+            drop, moved = set(), 0
+            for c, lo, hi, rs in new:
+                keep = rs[0][3]
+                for r in rs:
+                    old = r[0]
+                    for i, e in enumerate(sheet.elements):  # the piers on this bearer go with it
+                        if e.kind != "pier" or _prefix(e.tag) not in ("P", "BP"):
+                            continue
+                        p = pymupdf.Point(e.start.x * w, e.start.y * h)
+                        along, across = (p.x, p.y) if horiz else (p.y, p.x)
+                        if abs(across - old) <= 3 and r[1] - 3 <= along <= r[2] + 3:
+                            q = pymupdf.Point(p.x, c) if horiz else pymupdf.Point(c, p.y)
+                            sheet.elements[i] = e.model_copy(update={"start": Point(x=q.x / w, y=q.y / h),
+                                                                     "end": Point(x=q.x / w, y=q.y / h)})
+                    if r[3] != keep:
+                        drop.add(r[3])
+                a, b = (pymupdf.Point(lo, c), pymupdf.Point(hi, c)) if horiz else (pymupdf.Point(c, lo), pymupdf.Point(c, hi))
+                if abs(c - rs[0][0]) > 0.5 or len(rs) > 1:
+                    moved += 1
+                sheet.elements[keep] = sheet.elements[keep].model_copy(update={
+                    "start": Point(x=a.x / w, y=a.y / h), "end": Point(x=b.x / w, y=b.y / h)})
+            if drop:
+                sheet.elements = [e for i, e in enumerate(sheet.elements) if i not in drop]
+            out.append(f"{title}: bearers set out at {min(ctrs):.0f} ctrs from the perimeter wall ({moved} moved"
+                       f"{f', {len(drop)} merged into the bearer beside them' if drop else ''}) so the engaged "
+                       f"piers they land on are {min(ctrs):.0f} apart - check")
+            break
+    return out
+
+
+def _engaged_piers_at_bearer_ends(sheet: MarkupSheet, page: pymupdf.Page, scale: int | None, title: str) -> list[str]:
+    """Office practice: an engaged pier is drawn where a bearer lands on the base wall; the rest
+    along the wall (max 1800 centres, opening sides) are the typical base-wall note. Engaged
+    piers Claude drew along a wall with no bearer end at them are removed (those under point
+    loads from the wall sheet are added back after)."""
+    w, h = page.rect.width, page.rect.height
+    reach = mm_to_pt(300, scale) if scale else 8.0
+    ends = [p for e in sheet.elements if e.kind == "member" and _prefix(e.tag) in ("B", "DB")
+            for p in pts_of(e, w, h)]
+    cols = [pymupdf.Point(e.start.x * w, e.start.y * h) for e in sheet.elements if e.kind == "column"]
+    if not ends:
+        return []
+    eps = [(i, pymupdf.Point(e.start.x * w, e.start.y * h)) for i, e in enumerate(sheet.elements)
+           if e.kind == "pier" and _prefix(e.tag) == "EP"]
+    keep = set()
+    for q in ends + cols:  # one engaged pier per bearer end / column: the nearest
+        near = [(abs(p - q), i) for i, p in eps if abs(p - q) <= reach]
+        if near:
+            keep.add(min(near)[1])
+    drop = [i for i, _ in eps if i not in keep]
+    if not drop:
+        return []
+    sheet.elements = [e for i, e in enumerate(sheet.elements) if i not in set(drop)]
+    return [f"{title}: {len(drop)} engaged pier(s) with no bearer landing on them (or a second one at a bearer end) removed - engaged piers are "
+            "drawn at the bearer ends; the rest along the base wall are the typical base-wall note"]
+
+
 def _snap_to_drawing(src_page: pymupdf.Page, sheet: MarkupSheet, title: str) -> list[str]:
     """Move members onto the real geometry of a vector drawing (see snap.py):
     lintels onto their openings; footings, bearers and beams onto the walls they run
@@ -3533,6 +3669,14 @@ def _markup_sheet(out, src, meta: SheetMeta, kind: SheetKind, sheet: MarkupSheet
                 _align_engaged_piers(sheet, src[idx].rect)
             except Exception as e:
                 warnings.append(f"{dwg_no}: engaged piers not aligned ({e})")
+        if kind in (SheetKind.FOUNDATION, SheetKind.FOOTINGS, SheetKind.FLOOR):
+            try:  # bearers at their centres, engaged piers only where they land
+                sc = drawing_scale(src[idx])[0]
+                warnings += _bearer_grid(sheet, src[idx], sc, SHEET_TITLES[kind])
+                _align_engaged_piers(sheet, src[idx].rect)
+                warnings += _engaged_piers_at_bearer_ends(sheet, src[idx], sc, SHEET_TITLES[kind])
+            except Exception as e:
+                warnings.append(f"{dwg_no}: bearers / engaged piers not set out ({e})")
         try:
             warnings += _floor_bearers_vs_footings(sheet, src[idx], idx, meta.footings, SHEET_TITLES[kind])
         except Exception as e:
@@ -3548,6 +3692,9 @@ def _markup_sheet(out, src, meta: SheetMeta, kind: SheetKind, sheet: MarkupSheet
             warnings.append(f"{dwg_no}: bored piers not matched to the engaged piers ({e})")
         try:  # the master sheet's columns first, then this sheet's beams / pads to them
             warnings += _sync_columns(sheet, idx, meta.columns, SHEET_TITLES[kind])
+            if kind == SheetKind.LOAD_PATHS and meta.wall_columns:  # same positions, nothing added
+                warnings += _sync_columns(sheet, idx, (meta.wall_columns[0], meta.wall_columns[1],
+                                                       "wall and roof sheets"), SHEET_TITLES[kind])
             if kind in (SheetKind.WALLS, SheetKind.ROOF) and meta.wall_columns:
                 wi, wc, wt = meta.wall_columns
                 warnings += _sync_columns(sheet, idx, (wi, wc, "wall and roof sheets"), SHEET_TITLES[kind])
@@ -3564,7 +3711,8 @@ def _markup_sheet(out, src, meta: SheetMeta, kind: SheetKind, sheet: MarkupSheet
             # the master sheet's columns were lined up before they were copied: kept where they are,
             # so every sheet shows them in the same place
             synced = (bool(meta.columns) and meta.columns[0] == idx) \
-                or (kind in (SheetKind.WALLS, SheetKind.ROOF) and bool(meta.wall_columns) and meta.wall_columns[0] == idx)
+                or (kind in (SheetKind.WALLS, SheetKind.ROOF, SheetKind.LOAD_PATHS) and bool(meta.wall_columns)
+                    and meta.wall_columns[0] == idx)
             warnings += _columns_and_pads(sheet, src[idx], SHEET_TITLES[kind], move_columns=not synced)
         except Exception as e:
             warnings.append(f"{dwg_no}: columns / beams not lined up ({e})")
