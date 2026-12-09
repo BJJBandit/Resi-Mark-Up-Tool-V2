@@ -1263,3 +1263,46 @@ def masonry_door_piers(sheet: MarkupSheet, title: str, wind: str, wall_height: s
             out.append(f"{title}: {w} garage / roller door in masonry - wider than AS 4773.1 Table 6.4 allows beside a "
                        f"350 reinforced pier (wind {key}, wall {h / 1000:.1f} m): piers / frame by the engineer")
     return out
+
+
+# Plan orientation from the sheets' own words: compass faces named with their place on the plan
+# ('WIND ON THE LONG WEST / EAST FACES (PLAN TOP AND BOTTOM)').
+_CW = r"(NORTH|SOUTH|EAST|WEST)(?:ERN)?"
+_SIDE = r"(TOP|BOTTOM|LEFT|RIGHT)"
+_PAIR_SIDES = re.compile(_CW + r"\s*(?:/|AND|-)\s*" + _CW + r"\b[^()]{0,60}\(\s*PLAN\s+" + _SIDE +
+                         r"\s*(?:/|AND|-)\s*" + _SIDE + r"\s*\)", re.I)
+_ONE_SIDE = re.compile(_CW + r"\s+(?:WALL|FACE|END|SIDE|ELEVATION)S?\s*\(\s*PLAN\s+" + _SIDE + r"\s*\)", re.I)
+_OPP = {"NORTH": "SOUTH", "SOUTH": "NORTH", "EAST": "WEST", "WEST": "EAST",
+        "TOP": "BOTTOM", "BOTTOM": "TOP", "LEFT": "RIGHT", "RIGHT": "LEFT"}
+
+
+def compass_sides(texts) -> dict[str, str]:
+    """Compass word -> plan side ('WEST' -> 'TOP') from text that names both; each opposite filled in.
+    Words that disagree (one face put on two sides) are dropped."""
+    seen: dict[str, set] = {}
+    for t in texts:
+        t = (t or "").upper()
+        for a, b, sa, sb in _PAIR_SIDES.findall(t):
+            if _OPP[a] == b and _OPP[sa] == sb:
+                for w, s in ((a, sa), (b, sb)):
+                    seen.setdefault(w, set()).add(s)
+        for w, s in _ONE_SIDE.findall(t):
+            seen.setdefault(w, set()).add(s)
+    out = {w: next(iter(s)) for w, s in seen.items() if len(s) == 1}
+    for w, s in list(out.items()):
+        out.setdefault(_OPP[w], _OPP[s])
+    # The two axes must lie across each other.
+    ns, ew = out.get("NORTH"), out.get("EAST")
+    if ns and ew and (ns in ("TOP", "BOTTOM")) == (ew in ("TOP", "BOTTOM")):
+        return {}
+    return out
+
+
+def axis_of(side: str) -> str:
+    """'up the page' for a top / bottom wall pair (spanning between them runs up the page)."""
+    return "up the page" if side in ("TOP", "BOTTOM") else "across the page"
+
+
+# '... SPAN(S) NORTH WALL TO SOUTH WALL OF THE WING' - a span named by the walls it runs between.
+SPAN_WALLS = re.compile(r"\b" + _CW + r"\s+(WALL|SIDE|FACE)S?\b((?:\s+OF\s+THE\s+[A-Z0-9 ]{1,25}?)?)\s+TO\s+(?:THE\s+)?"
+                        + _CW + r"\s+(WALL|SIDE|FACE)S?\b", re.I)
