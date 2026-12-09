@@ -443,7 +443,10 @@ hold even if Claude slips:
   (grouted pocket, starter, fixed to the bearer / wall plate, Cl 6.7.2) wherever Table 9.2 doesn't
   cover the unreinforced pier. Warnings: base walls outside Table 6.3, brick piers shorter than the
   base wall is tall (Figure 14.3 / 14.4), and a garage / roller door in single-leaf masonry with
-  the reinforced pier size Table 6.4 needs each side. Engaged piers need no bored pier of their own but may sit on one - P1s
+  the reinforced pier size Table 6.4 needs each side. A base wall 2400 - 3000 high is specified
+  (office practice) as 230 double brick with the engaged piers reinforced (1/N12 central, grouted,
+  starter from the footing) at the Table 6.3 centres - 'OVER 2400 ... BY ENGINEER' in the callouts /
+  notes is rewritten to say so, or a note added; over 3000 stays with the engineer. Engaged piers need no bored pier of their own but may sit on one - P1s
   go at corners, steps, AJs and max 3000 centres (a P1 callout saying 1800 is put back to 3000),
   and a P1 within 900 mm of an engaged pier is moved under it while that spacing holds. An engaged pier
   within 900 mm of another on the same wall (`ENGAGED_PIER_MERGE_MM`) is merged into it, keeping

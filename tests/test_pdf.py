@@ -1186,3 +1186,31 @@ def test_compass_axes_need_consistent_words():
     assert O.compass_axes(["WIND ON THE NORTH / SOUTH ENDS (PLAN LEFT AND RIGHT)"])["NS"] == "across the page"
     assert O.compass_axes(["NORTH / SOUTH (PLAN LEFT AND RIGHT)", "NORTH WALL (PLAN TOP)"]) == {}
     assert O.compass_axes(["no compass words"]) == {}
+
+
+def test_base_wall_over_2400_specified_not_left_to_the_engineer():
+    """31 Saw Mill Court: 'OVER 2400 (NORTH END, 2543) BY ENGINEER' - office practice to 3000 is 230
+    double brick with the engaged piers reinforced at AS 4773.1 Table 6.3 centres."""
+    from app import pdf as P
+    from app.schemas import Element, Point
+    pt = Point(x=0.1, y=0.1)
+    co = Element(kind="callout", tag="", start=pt, end=pt, text="110 BRICK BASE WALL ON SF1, ENGAGED PIERS AT MAX "
+                 "1800 CTRS, TO MAX 1500 HIGH; 230 DOUBLE BRICK 1500 - 2400; OVER 2400 (NORTH END, 2543) BY "
+                 "ENGINEER. TYPICAL.")
+    s = _sheet([_el("member", "SF1", 100, 200, 500, 200), _el("member", "B1", 100, 300, 500, 300),
+                _el("pier", "EP1", 100, 300), co], [("EP1", "350 WIDE (ALONG THE WALL) x 230 BRICK ENGAGED PIER")])
+    w, ctrs = P._engaged_pier_design(s, "N1", "F")  # N1 at 2.54 m: reinforced all the same
+    text = next(e.text for e in s.elements if e.kind == "callout")
+    assert "2543) BY ENGINEER" not in text and "2400 - 3000 (NORTH END, 2543): 230 DOUBLE BRICK WITH ENGAGED " \
+        "PIERS REINFORCED (1/N12 CENTRAL" in text and "OVER 3000 BY ENGINEER" in text
+    assert "1/N12 CENTRAL BAR" in s.schedule[0].text and any("2400 - 3000 specified" in x for x in w)
+    # Nothing in the callouts to rewrite: a note says it.
+    s2 = _sheet([_el("member", "SF1", 100, 200, 500, 200), _el("member", "B1", 100, 300, 500, 300)])
+    s2.notes = ["-BRICK BASE WALL UP TO 2.8 M HIGH AT THE NORTH END."]
+    P._engaged_pier_design(s2, "N3", "F")
+    assert any(n.startswith("-BRICK BASE WALL 2400 - 3000 (UP TO 2800)") for n in s2.notes)
+    # Over 3000 stays with the engineer.
+    s3 = _sheet([_el("member", "SF1", 100, 200, 500, 200), _el("member", "B1", 100, 300, 500, 300)])
+    s3.notes = ["-BRICK BASE WALL UP TO 3.2 M HIGH."]
+    w3, _ = P._engaged_pier_design(s3, "N3", "F")
+    assert not any("2400 - 3000" in n for n in s3.notes) and any("outside AS 4773.1" in x for x in w3)

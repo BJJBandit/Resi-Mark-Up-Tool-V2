@@ -1223,7 +1223,11 @@ def _engaged_piers_along_walls(page, sheet: MarkupSheet, m: "PlanMap") -> int:
     if not any(_prefix(tag) == "SF" and tag not in skip for _, _, tag in m.masonry_lines):
         return 0
     if not any(_EP_CTRS.search(n) for n in sheet.notes):
-        sheet.notes.append(f"-{BASE_WALL_NOTE}")
+        note = BASE_WALL_NOTE
+        if any("2400 - 3000" in n for n in sheet.notes + [e.text or "" for e in sheet.elements]):
+            note = note.replace("TO MAX 2400 TOTAL HEIGHT", "TO 2400 TOTAL HEIGHT, 2400 - 3000 WITH REINFORCED "
+                                "ENGAGED PIERS AS NOTED")
+        sheet.notes.append(f"-{note}")
     return 0
 
 
@@ -2893,6 +2897,35 @@ def _base_wall_runs(segs: list[tuple[pymupdf.Point, pymupdf.Point]], tol: float,
 _EP_CTRS = re.compile(r"(ENGAGED\s+PIERS?\s+(?:AT\s+)?MAX\.?\s*)(\d{3,4})(\s*(?:MM\s*)?(?:CTRS|CENTRES))", re.I)
 
 
+_OVER_2400 = re.compile(r"OVER\s+2400(?:\s*MM)?(\s*\([^)]*\))?\s*(?:HIGH\s+)?(?:IS\s+)?(?:-\s*)?BY\s+(?:THE\s+)?ENGINEER",
+                        re.I)
+
+
+def _tall_base_wall(sheet: MarkupSheet, tallest: float, ctrs: float, title: str) -> list[str]:
+    """A brick base wall 2400 - 3000 high (office practice): 230 double brick with the engaged piers
+    reinforced (central N12, grouted) at AS 4773.1 Table 6.3 centres, instead of 'OVER 2400 BY
+    ENGINEER' (31 Saw Mill Court's north end, 2543). The callouts / notes saying so are rewritten, or
+    a note added; over 3000 stays with the engineer."""
+    spec = (f"2400 - 3000{{where}}: 230 DOUBLE BRICK WITH ENGAGED PIERS REINFORCED (1/N12 CENTRAL, GROUTED, "
+            f"STARTER FROM THE FOOTING) AT MAX {ctrs:.0f} CTRS (AS 4773.1 TABLE 6.3); OVER 3000 BY ENGINEER")
+    n = 0
+
+    def fix(t):
+        nonlocal n
+        new = _OVER_2400.sub(lambda m: spec.format(where=m.group(1) or ""), t or "")
+        n += new != (t or "")
+        return new
+    sheet.notes = [fix(x) for x in sheet.notes]
+    sheet.elements = [e.model_copy(update={"text": fix(e.text)}) if e.kind == "callout" and e.text else e
+                      for e in sheet.elements]
+    sheet.schedule = [x.model_copy(update={"text": fix(x.text)}) for x in sheet.schedule]
+    if not n:
+        sheet.notes.append(f"-BRICK BASE WALL {spec.format(where=f' (UP TO {tallest:.0f})')}.")
+    return [f"{title}: brick base wall up to {tallest:.0f} high - 2400 - 3000 specified as 230 double brick with "
+            f"reinforced engaged piers at max {ctrs:.0f} ctrs (office practice, AS 4773.1 Table 6.3) instead of by "
+            "the engineer (engineer to confirm)"]
+
+
 def _engaged_pier_design(sheet: MarkupSheet, wind: str, title: str) -> tuple[list[str], float | None]:
     """AS 4773.1 for the brick base wall's engaged piers, from the wind class and the tallest base
     wall stated on the sheet: centres closer than the office's 1800 where Table 6.3 needs it (the
@@ -2902,8 +2935,11 @@ def _engaged_pier_design(sheet: MarkupSheet, wind: str, title: str) -> tuple[lis
     if not any(_prefix(x.tag) == "SF" for x in sheet.elements if x.kind == "member") or not any(
             re.fullmatch(r"D?B\d+", x.tag.strip().upper()) for x in sheet.elements if x.kind == "member"):
         return [], None
-    ctrs, bar, out = office_checks.engaged_pier_design(wind, office_checks.base_wall_max_mm(sheet),
-                                                       EP_MAX_CTRS_MM, title)
+    tallest = office_checks.base_wall_max_mm(sheet)
+    ctrs, bar, out = office_checks.engaged_pier_design(wind, tallest, EP_MAX_CTRS_MM, title)
+    if office_checks.TALL_BASE_WALL_MM < tallest <= office_checks.BASE_WALL_MAX_MM and not any(
+            "outside AS 4773.1 Table 6.3" in x for x in out):
+        out += _tall_base_wall(sheet, tallest, ctrs, title)
     if ctrs < EP_MAX_CTRS_MM:
         def fix(t):
             return _EP_CTRS.sub(lambda m: m.group(1) + f"{ctrs:.0f}" + m.group(3)

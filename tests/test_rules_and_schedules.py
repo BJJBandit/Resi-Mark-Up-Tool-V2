@@ -1209,6 +1209,8 @@ def test_base_wall_height_against_ncc_5_2_6():
     w = office_checks.base_wall_height(sheet("BRICK BASE WALL UP TO ABOUT 2.0 M HIGH."), t)
     assert w and "double brick" in w[0]
     w = office_checks.base_wall_height(sheet("BRICK BASE WALL UP TO ABOUT 2.55 M HIGH AT NE CORNER."), t)
+    assert w and "2400 - 3000: 230 double brick with engaged piers reinforced" in w[0]
+    w = office_checks.base_wall_height(sheet("BRICK BASE WALL UP TO ABOUT 3.2 M HIGH AT NE CORNER."), t)
     assert w and "by the engineer" in w[0]
 
 

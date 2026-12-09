@@ -227,8 +227,11 @@ def base_wall_height(sheet: MarkupSheet, title: str) -> list[str]:
         return []
     msg = (f"{title}: brick base wall up to about {worst / 1000:.2f} m high - engaged piers are limited to 1.2 m "
            "(NCC 5.2.6): use isolated piers (min 190x190, NCC Figure 5.5.6) or an engineered design")
+    if worst > 3000:
+        return [msg + " (over 3000 is by the engineer in any case - outside AS 4773.1 Tables 6.3 / 9.1)"]
     if worst > 2400:
-        return [msg + " (over 2400 is by the engineer in any case)"]
+        return [msg + " (office practice 2400 - 3000: 230 double brick with engaged piers reinforced, central N12, "
+                "at AS 4773.1 Table 6.3 centres - engineer to confirm)"]
     if worst > 1500 and not any(_DOUBLE.search(t or "") for t in texts):
         return [msg + " (office engineered practice over 1500: double brick (230) - the sheet doesn't say so)"]
     return [msg + " (office engineered practice: 110 brickwork with engaged piers to 1500 - engineer to confirm)"]
@@ -1135,6 +1138,7 @@ TABLE_6_4 = {
 # Table 9.2, unreinforced engaged piers in a 110 wall, pier 230 thick (A) x 350 wide (B) - the office EP1:
 # max spacing without a tie-down bar (N1 / N2 only; N2 / N3 'with tie-down' is a reinforced pier).
 TABLE_9_2_EP1 = {"N1": (2040, 1440, 1080), "N2": (1320, 960, 720)}
+TALL_BASE_WALL_MM, BASE_WALL_MAX_MM = 2400.0, 3000.0  # office: 2400 - 3000 reinforced EPs; over 3000 engineer
 EP_DEPTH_MM = 230  # EP1 350 along the wall x 230 overall: Table 6.3's 230 x 230 row governs
 EP_BAR_TEXT = (", 1/N12 CENTRAL BAR IN A GROUTED POCKET, N12 STARTER FROM THE FOOTING, FIXED TO THE BEARER / "
                "WALL PLATE (AS 4773.1 CL 6.7.2, TABLE 6.3)")
@@ -1174,7 +1178,8 @@ def engaged_pier_design(wind: str, height_mm: float, office_mm: float = 1800.0,
     out = []
     unreinf = TABLE_9_2_EP1.get(key, (None, None, None))[col] if col is not None else None
     table = pier_table(TABLE_6_3, EP_DEPTH_MM, key, h)
-    bar = unreinf is None or unreinf < min(office_mm, table or office_mm)
+    # 2400 - 3000 (office practice): 230 double brick with reinforced engaged piers, whatever the wind.
+    bar = unreinf is None or unreinf < min(office_mm, table or office_mm) or h > TALL_BASE_WALL_MM
     if table is None:
         out.append(f"{title}: brick base wall about {h / 1000:.2f} m high in wind class {key} - outside AS 4773.1 "
                    f"Table 6.3 for a {EP_DEPTH_MM} engaged pier: engaged piers by the engineer (bigger piers or a "
