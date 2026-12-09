@@ -1211,3 +1211,26 @@ def test_base_wall_height_against_ncc_5_2_6():
     w = office_checks.base_wall_height(sheet("BRICK BASE WALL UP TO ABOUT 2.55 M HIGH AT NE CORNER."), t)
     assert w and "by the engineer" in w[0]
 
+
+
+def test_racking_walls_follow_the_faces_named():
+    """31 Saw Mill Court: wind on the long faces (plan top and bottom) was counted against the
+    left-right walls - the walls parallel to that wind run up the page."""
+    from app import calcs
+    assert calcs.walls_for_wind("WIND ON THE LONG WEST / EAST FACES (PLAN TOP AND BOTTOM)") == "up the page"
+    assert calcs.walls_for_wind("WIND ON THE SHORT NORTH / SOUTH HIP ENDS (PLAN LEFT AND RIGHT)") == "across the page"
+    assert calcs.walls_for_wind("Wind on the long NE / SW faces", "across the page") == "up the page"
+    assert calcs.walls_for_wind("Wind on the short ends", "across the page") == "across the page"
+    assert calcs.walls_for_wind("Wind on the NE face") is None
+    d = _calc_design()
+    d.racking[0].wind_direction = "WIND ON THE LONG FACES (PLAN TOP AND BOTTOM)"
+    d.racking[0].bracing_walls = "across the page"
+    d.racking[1].wind_direction = "WIND ON THE HIP ENDS (PLAN LEFT AND RIGHT)"
+    d.racking[1].bracing_walls = "up the page"
+    w = calcs.fix_racking_directions(d)
+    assert [r.bracing_walls for r in d.racking] == ["up the page", "across the page"] and len(w) == 2
+    assert calcs.fix_racking_directions(d) == []  # already right: nothing to say
+    d.racking[1].wind_direction = "WIND ON THE LONG FACES (PLAN TOP AND BOTTOM)"  # both one way: flagged, not changed
+    d.racking[1].bracing_walls = "across the page"
+    w = calcs.fix_racking_directions(d)
+    assert d.racking[1].bracing_walls == "across the page" and "both directions" in w[0]

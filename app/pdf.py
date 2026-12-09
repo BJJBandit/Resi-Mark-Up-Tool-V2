@@ -197,25 +197,44 @@ def _scale_note(page: pymupdf.Page) -> str:
             f"= {paper / page.rect.height:.4f} of its height")
 
 
-def _outline_note(page: pymupdf.Page) -> str:
-    """The building's overall size measured from the wall line work (plans only), so the
-    roof span direction isn't guessed: trusses normally span the shorter way."""
+def _outline_mm(page: pymupdf.Page) -> tuple[float, float] | None:
+    """The main building's size (mm across x mm up the page) measured from the wall line work on
+    a plan, or None."""
     try:
         geo = Geometry(page)
         if not geo.usable:
-            return ""
+            return None
         scale, _ = drawing_scale(page, geo)
         fp = Footprint(geo)
         if not scale or not fp.ok:
-            return ""
+            return None
         xs = [v for h, c, lo, hi, t in fp.walls for v in ((lo, hi) if h else (c,))]
         ys = [v for h, c, lo, hi, t in fp.walls for v in ((c,) if h else (lo, hi))]
         w_mm = (max(xs) - min(xs)) / mm_to_pt(1, scale)
         h_mm = (max(ys) - min(ys)) / mm_to_pt(1, scale)
     except Exception:
-        return ""
+        return None
     if min(w_mm, h_mm) < 4000 or max(w_mm, h_mm) > 60000:
+        return None
+    return w_mm, h_mm
+
+
+def _long_axis(page: pymupdf.Page) -> str | None:
+    """'across the page' / 'up the page': the building's long direction on a plan (None when about
+    square or not measured) - tells which walls resist wind on the long faces."""
+    m = _outline_mm(page)
+    if not m or max(m) < 1.15 * min(m):
+        return None
+    return calcs.ACROSS if m[0] > m[1] else calcs.UP
+
+
+def _outline_note(page: pymupdf.Page) -> str:
+    """The building's overall size measured from the wall line work (plans only), so the
+    roof span direction isn't guessed: trusses normally span the shorter way."""
+    m = _outline_mm(page)
+    if not m:
         return ""
+    w_mm, h_mm = m
     short = "up / down the page" if h_mm < w_mm else "across the page (left / right)"
     return (f"main building walls measure about {w_mm / 1000:.1f} m across the page x {h_mm / 1000:.1f} m "
             f"up / down the page; the shorter direction is {short}")
@@ -1195,10 +1214,10 @@ EP_MERGE_MM = float(os.environ.get("ENGAGED_PIER_MERGE_MM", "900"))
 
 
 def _engaged_piers_along_walls(page, sheet: MarkupSheet, m: "PlanMap") -> int:
-    """Office practice (31 Pulfers Rd, Bruny Island ENG MUPS): only the bearer-end engaged piers are
-    drawn; the rest along a loadbearing brick base wall (SF) - max 1800 centres, under each side of
-    every opening (NCC 5.2.6) - are a typical note, not drawn one by one. Adds that note once when
-    the sheet has a loadbearing base wall. Draws nothing; returns 0."""
+    """The typical base-wall note (31 Pulfers Rd, Bruny Island ENG MUPS): engaged piers at max 1800
+    centres and under each side of every opening (NCC 5.2.6), heights. Adds it once when the sheet
+    has a loadbearing base wall (the piers themselves are drawn by _engaged_piers_infill). Draws
+    nothing; returns 0."""
     from .pipeline import BASE_WALL_NOTE, non_bearing_footings  # (late import: pipeline imports this module)
     skip = non_bearing_footings(sheet)
     if not any(_prefix(tag) == "SF" and tag not in skip for _, _, tag in m.masonry_lines):
@@ -2794,7 +2813,7 @@ def pts_of(e: Element, w: float, h: float) -> tuple[pymupdf.Point, pymupdf.Point
 def _engaged_piers_at_openings(sheet: MarkupSheet, page: pymupdf.Page, idx: int, wall_points, title: str) -> list[str]:
     """NCC 5.2.6: engaged piers under concentrated roof loads. Each column on the wall sheet (same
     page) that sits on a brick base wall gets a drawn engaged pier, unless one is within EP_MERGE_MM
-    (900). Opening sides are covered by the base-wall note (office practice: not drawn)."""
+    (900). Opening sides and max centres follow in _engaged_piers_infill."""
     if not wall_points or wall_points[0] != idx or not wall_points[1]:
         return []
     from .pipeline import EP_TEXT, non_bearing_footings, on_slab_edge, slab_boxes
@@ -2836,6 +2855,125 @@ def _engaged_piers_at_openings(sheet: MarkupSheet, page: pymupdf.Page, idx: int,
     if not any(s.tag.strip().upper() == "EP1" for s in sheet.schedule):
         sheet.schedule.append(ScheduleItem(tag="EP1", text=EP_TEXT))
     return [f"{title}: {added} engaged pier(s) added under the point loads on the walls above (NCC 5.2.6)"]
+
+
+# Engaged piers along loadbearing brick base walls (office base-wall note, NCC 5.2.6): drawn under
+# each side of every coded opening and at max EP_MAX_CTRS_MM between supports (31 Saw Mill Court:
+# 11 m of east wall with no engaged pier drawn - the note alone read as an unsupported wall).
+EP_MAX_CTRS_MM = float(os.environ.get("ENGAGED_PIER_MAX_CTRS_MM", "1800"))
+EP_INFILL = os.environ.get("ENGAGED_PIER_INFILL", "1") != "0"
+
+
+def _base_wall_runs(segs: list[tuple[pymupdf.Point, pymupdf.Point]], tol: float, join: float):
+    """Axis-aligned wall segments merged into runs (horizontal, centreline, lo, hi): segments on
+    the same centreline (within tol) that touch or overlap (gap <= join) are one run."""
+    pieces = []
+    for a, b in segs:
+        horiz = abs(b.x - a.x) >= abs(b.y - a.y)
+        if (abs(b.y - a.y) if horiz else abs(b.x - a.x)) > tol:
+            continue  # skewed wall: not handled
+        c = (a.y + b.y) / 2 if horiz else (a.x + b.x) / 2
+        lo, hi = sorted((a.x, b.x) if horiz else (a.y, b.y))
+        pieces.append([horiz, c, lo, hi])
+    pieces.sort(key=lambda r: (r[0], r[1], r[2]))
+    runs: list[list] = []
+    for p in pieces:
+        for r in runs:
+            if r[0] == p[0] and abs(r[1] - p[1]) <= tol and p[2] <= r[3] + join and p[3] >= r[2] - join:
+                r[2], r[3] = min(r[2], p[2]), max(r[3], p[3])
+                break
+        else:
+            runs.append(list(p))
+    return [tuple(r) for r in runs]
+
+
+def _engaged_piers_infill(sheet: MarkupSheet, page: pymupdf.Page, title: str) -> list[str]:
+    """Engaged piers drawn along every loadbearing brick base wall (SF under a suspended floor, not
+    a veneer / skirt or slab edge), as the base-wall note asks: under each side of every coded
+    opening on the wall (unless an engaged pier is within EP_MERGE_MM), then more at equal centres
+    wherever the gap between supports - wall ends, junctions with other base walls, engaged piers -
+    is over EP_MAX_CTRS_MM (1800). Runs before the engaged-pier merge, so P1s are matched to them."""
+    if not EP_INFILL:
+        return []
+    from .pipeline import EP_TEXT, non_bearing_footings, on_slab_edge, slab_boxes
+    if not any(e.kind == "member" and re.fullmatch(r"D?B\d+", e.tag.strip().upper()) for e in sheet.elements):
+        return []  # no suspended floor: no base wall carrying framing
+    w, h = page.rect.width, page.rect.height
+    try:
+        geo = Geometry(page)
+        scale = drawing_scale(page, geo)[0]
+    except Exception:
+        return []
+    if not scale:
+        return []
+
+    def mm(x):
+        return mm_to_pt(x, scale)
+
+    skip, boxes = non_bearing_footings(sheet), slab_boxes(sheet)
+    segs = [pts_of(e, w, h) for e in sheet.elements if e.kind == "member" and _prefix(e.tag) == "SF"
+            and e.tag.strip().upper() not in skip and not on_slab_edge(e.start, e.end, boxes)]
+    if not segs:
+        return []
+    tol = max(3.0, mm(150))
+    runs = _base_wall_runs(segs, tol, mm(300))
+    eps = [pymupdf.Point(e.start.x * w, e.start.y * h) for e in sheet.elements
+           if e.kind == "pier" and _prefix(e.tag) == "EP"]
+    try:
+        openings = find_openings(page, geo, scale)
+    except Exception:
+        openings = []
+    reach, merge, end_clear = mm(300), mm(EP_MERGE_MM), mm(450)
+    step = mm(EP_MAX_CTRS_MM)
+    new_jamb: list[pymupdf.Point] = []
+    new_fill: list[pymupdf.Point] = []
+
+    def at(horiz, c, s):
+        return pymupdf.Point(s, c) if horiz else pymupdf.Point(c, s)
+
+    for horiz, c, lo, hi in runs:
+        if hi - lo <= step:
+            continue
+        # Fixed supports: the run's ends and where another base wall meets or crosses it.
+        fixed = [lo, hi]
+        for h2, c2, lo2, hi2 in runs:
+            if h2 != horiz and lo - tol <= c2 <= hi + tol and lo2 - tol <= c <= hi2 + tol:
+                fixed.append(min(max(c2, lo), hi))
+
+        def on_run(p):
+            s, d = (p.x, p.y) if horiz else (p.y, p.x)
+            return s if abs(d - c) <= reach and lo - tol <= s <= hi + tol else None
+
+        piers = [s for s in (on_run(p) for p in eps + new_jamb + new_fill) if s is not None]
+        # Under each side of every opening in this wall: the pier beside the jamb, under the brickwork.
+        for o in openings:
+            if o.horizontal != horiz or abs(o.c - c) > mm(400) or o.a1 < lo or o.a0 > hi:
+                continue
+            for s in (o.a0 - mm(EP_ALONG_MM / 2), o.a1 + mm(EP_ALONG_MM / 2)):
+                s = min(max(s, lo), hi)
+                if any(abs(s - q) <= merge for q in piers) or any(abs(s - f) <= end_clear for f in fixed):
+                    continue
+                piers.append(s)
+                new_jamb.append(at(horiz, c, s))
+        # Then max centres between all the supports.
+        stops = sorted(set(round(v, 3) for v in fixed + piers))
+        for s0, s1 in zip(stops, stops[1:]):
+            gap = s1 - s0
+            if gap <= step * 1.02:
+                continue
+            n = math.ceil(gap / step - 1e-9) - 1
+            for k in range(1, n + 1):
+                new_fill.append(at(horiz, c, s0 + gap * k / (n + 1)))
+    added = new_jamb + new_fill
+    if not added:
+        return []
+    for p in added:
+        pt = Point(x=p.x / w, y=p.y / h)
+        sheet.elements.append(Element(kind="pier", tag="EP1", start=pt, end=pt, text=""))
+    if not any(s.tag.strip().upper() == "EP1" for s in sheet.schedule):
+        sheet.schedule.append(ScheduleItem(tag="EP1", text=EP_TEXT))
+    return [f"{title}: {len(new_jamb)} engaged pier(s) drawn under opening sides and {len(new_fill)} along the "
+            f"brick base walls at max {EP_MAX_CTRS_MM:.0f} ctrs (base-wall note, NCC 5.2.6)"]
 
 
 def _piers_to_engaged(sheet: MarkupSheet, page: pymupdf.Page, title: str) -> list[str]:
@@ -3542,6 +3680,10 @@ def _markup_sheet(out, src, meta: SheetMeta, kind: SheetKind, sheet: MarkupSheet
                 warnings += _engaged_piers_at_openings(sheet, src[idx], idx, meta.wall_points, SHEET_TITLES[kind])
             except Exception as e:
                 warnings.append(f"{dwg_no}: engaged piers under the openings not added ({e})")
+            try:
+                warnings += _engaged_piers_infill(sheet, src[idx], SHEET_TITLES[kind])
+            except Exception as e:
+                warnings.append(f"{dwg_no}: engaged piers along the base walls not added ({e})")
         try:
             warnings += _piers_to_engaged(sheet, src[idx], SHEET_TITLES[kind])
         except Exception as e:
@@ -3916,10 +4058,20 @@ def _build_markup_pdf(
                                                              " ".join(getattr(design, "masonry_walls", None) or [])),
                      reinforced=bool(re.search(r"REINFORCED\s+(?:MASONRY|BLOCK)|CORE.?FILL",
                                                str(getattr(design, "external_wall_type", "") or ""), re.I)))
-    if calc_sheet and getattr(design, "racking", None):
-        meta.racking_notes = lambda sheet, aspect: calcs.racking_notes(design, sheet, aspect)
     overflow: list[list[str]] = []  # each sheet's notes block, for the SHEET NOTES pages
     warnings: list[str] = []
+    if calc_sheet and getattr(design, "racking", None):
+        # Each wind direction checked against the walls that actually resist it, before the wall
+        # sheet's racking note and the calculation sheet use them.
+        long_axis = None
+        ws = sheets.get(SheetKind.WALLS)
+        if ws is not None and 0 < ws.source_page_number <= src.page_count:
+            long_axis = _long_axis(src[ws.source_page_number - 1])
+        try:
+            warnings += calcs.fix_racking_directions(design, long_axis)
+        except Exception as e:
+            warnings.append(f"Calculation sheet: racking directions not checked ({e})")
+        meta.racking_notes = lambda sheet, aspect: calcs.racking_notes(design, sheet, aspect)
     meta.calc_spans = _calc_spans(design)
     # One crop per drawing page for the plan sheets on it (each tightened to its own mark-up would
     # cut the building differently on each - e.g. the roof sheet missing a wing).
@@ -3990,8 +4142,8 @@ def _build_markup_pdf(
             if SheetKind.WALLS not in meta.presnapped:
                 warnings += _snap_to_drawing(src[widx], ws, SHEET_TITLES[SheetKind.WALLS])
                 meta.presnapped.add(SheetKind.WALLS)
-            # Office practice: opening sides are covered by the base-wall note, so only the point
-            # loads (columns on the wall) get a drawn engaged pier.
+            # The point loads (columns on the wall) for engaged piers on the footing sheet; opening
+            # sides and max centres are added from the plan's coded openings (_engaged_piers_infill).
             pts = [e.start for e in ws.elements if e.kind == "column"]
             if meta.wall_columns and meta.wall_columns[0] == widx:  # the roof sheet's double studs too
                 pts += [c.start for c in meta.wall_columns[1]

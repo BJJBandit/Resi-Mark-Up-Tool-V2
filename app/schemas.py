@@ -83,10 +83,13 @@ class DimCheck(Strict):
 
 
 class RackingCase(Strict):
-    wind_direction: str = Field(description="Which faces the wind acts on, e.g. 'Wind on the long NE / SW faces'.")
+    wind_direction: str = Field(description="Which faces the wind acts on, with where they are on the wall framing "
+                                "plan, e.g. 'Wind on the long NE / SW faces (plan top and bottom)'.")
     bracing_walls: Literal["across the page", "up the page"] = Field(
         description="Direction, on the wall framing plan as drawn, of the walls whose bracing resists this force "
-        "(they run parallel to the wind): 'across the page' = left-right walls, 'up the page' = top-bottom walls.")
+        "(they run parallel to the wind): 'across the page' = left-right walls, 'up the page' = top-bottom walls. "
+        "Wind on the plan's top / bottom faces is resisted by walls 'up the page'; wind on its left / right faces "
+        "by walls 'across the page' (the app checks this).")
     storey: str = Field(description="e.g. 'single storey', 'lower of two storeys'.")
     width_m: float = Field(description="Building width W used for the pressure table (m).")
     roof_pitch_deg: float

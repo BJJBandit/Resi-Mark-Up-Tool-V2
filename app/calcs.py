@@ -48,6 +48,52 @@ class DirectionCheck:
         return self.provided_kn >= self.required_kn - 1e-6
 
 
+ACROSS, UP = "across the page", "up the page"
+
+
+def walls_for_wind(wind_direction: str, long_axis: str | None = None) -> str | None:
+    """The bracing walls that resist wind on the faces a racking case names: walls parallel to the
+    wind, i.e. perpendicular to the loaded faces. Wind on the plan's top / bottom faces -> walls up
+    the page; on its left / right faces -> walls across the page. Failing that, 'long' / 'short'
+    (or 'end') faces with the building's long axis on the page. None when it can't be told."""
+    t = re.split(r"RESIST", (wind_direction or "").upper())[0]
+    tb = re.search(r"\b(TOP|BOTTOM|ABOVE|BELOW)\b", t)
+    lr = re.search(r"\b(LEFT|RIGHT)\b", t)
+    if tb and not lr:
+        return UP
+    if lr and not tb:
+        return ACROSS
+    if long_axis in (ACROSS, UP):
+        other = UP if long_axis == ACROSS else ACROSS
+        long_, short = re.search(r"\bLONG", t), re.search(r"\bSHORT|\bENDS?\b", t)
+        if long_ and not short:
+            return other  # long faces lie along the long axis: the walls run across them
+        if short and not long_:
+            return long_axis
+    return None
+
+
+def fix_racking_directions(design: DesignAssessment, long_axis: str | None = None) -> list[str]:
+    """Each racking case's bracing walls checked against the faces it names (walls_for_wind):
+    Claude's 'across' / 'up the page' is corrected where it contradicts them (31 Saw Mill Court:
+    wind on the plan's top and bottom faces counted against the left-right walls, so the short
+    direction passed on walls that don't resist it). Only applied when the corrected cases still
+    cover both directions. Returns warnings."""
+    cases = list(getattr(design, "racking", None) or [])
+    want = [walls_for_wind(r.wind_direction, long_axis) for r in cases]
+    final = [w or r.bracing_walls for r, w in zip(cases, want)]
+    if len(cases) >= 2 and len(set(final)) < 2:
+        return ["Calculation sheet: the racking cases don't cover both directions on the plan - check which "
+                "walls resist each wind direction"]
+    out = []
+    for r, w in zip(cases, want):
+        if w and w != r.bracing_walls:
+            out.append(f"Calculation sheet: '{r.wind_direction}' was counted against the walls {r.bracing_walls}; "
+                       f"the walls parallel to that wind run {w} - the bracing check uses those")
+            r.bracing_walls = w
+    return out
+
+
 def bracing_check(design: DesignAssessment, walls: MarkupSheet | None, aspect: float = 1.414) -> list[DirectionCheck]:
     """Bracing provided on the wall framing plan against the racking force, each direction.
     aspect = source page width / height (to tell left-right panels from top-bottom ones)."""

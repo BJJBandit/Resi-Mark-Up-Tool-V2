@@ -849,8 +849,8 @@ def wet_area_on_slab(design: DesignAssessment, sheet: MarkupSheet, title: str) -
 
 EP_TEXT = ("350 WIDE (ALONG THE WALL) x 230 BRICK ENGAGED PIER BONDED INTO BASE WALL (NCC 2022 HOUSING "
            "PROVISIONS 5.2.6)")
-# The engineers' typical base-wall note (31 Pulfers Rd, Bruny Island ENG MUPS): the engaged piers
-# along the wall and under the openings are this note, not drawn one by one.
+# The engineers' typical base-wall note (31 Pulfers Rd, Bruny Island ENG MUPS); the engaged piers
+# along the wall and under the openings are also drawn (pdf._engaged_piers_infill).
 BASE_WALL_NOTE = ("110 BRICK BASE WALL WITH ENGAGED PIERS AT MAX 1800 CTRS AND UNDER EACH SIDE OF EVERY WINDOW / "
                   "DOOR OPENING AND CONCENTRATED LOAD, TO MAX 1500 HIGH. WHERE GREATER THAN 1500 PROVIDE DOUBLE "
                   "BRICK TO MAX 2400 TOTAL HEIGHT. TYPICAL.")

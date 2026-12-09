@@ -1082,3 +1082,47 @@ def test_deck_beam_past_the_eaves_is_named():
     els = [_el("member", "VB1", 728, 497, 812, 497), _el("member", "VB1", 812, 354, 812, 497),
            _el("column", "C1", 812, 497)]
     assert P._outside_eaves(_sheet(els), pg, "ROOF") == []
+
+
+def test_engaged_piers_drawn_along_base_walls_and_at_opening_sides(monkeypatch):
+    """31 Saw Mill Court: 11 m of loadbearing base wall with no engaged pier drawn (only the typical
+    note). Engaged piers go under each side of every coded opening and at max 1800 between supports
+    (wall ends, junctions, other engaged piers) - and survive the engaged-pier merge."""
+    import pymupdf
+    from app import pdf as P
+    from app.lintel_check import Opening
+    from app.snap import mm_to_pt
+    pg = pymupdf.open().new_page(width=1190, height=842)
+    pg.insert_text((50, 50), "FLOOR PLAN SCALE 1:100", fontsize=8)
+    # An opening 1200 wide in the top wall, x 200 - 234 pt.
+    monkeypatch.setattr(P, "find_openings", lambda page, geo, scale: [
+        Opening(code="A1512", width_mm=1200, horizontal=True, c=200.0, a0=200.0, a1=234.0)])
+    els = [_el("member", "SF1", 100, 200, 500, 200), _el("member", "SF1", 100, 400, 500, 400),
+           _el("member", "SF1", 100, 200, 100, 400), _el("member", "SF1", 500, 200, 500, 400),
+           _el("member", "B1", 100, 300, 500, 300), _el("pier", "EP1", 100, 300), _el("pier", "EP1", 500, 300)]
+    s = _sheet(els)
+    out = P._engaged_piers_infill(s, pg, "FOOTINGS")
+    assert out and "opening sides" in out[0]
+    P._piers_to_engaged(s, pg, "FOOTINGS")
+    step, half = mm_to_pt(1800, 100), mm_to_pt(175, 100)
+
+    def along(y=None, x=None):
+        return sorted(e.start.x * 1190 if y is not None else e.start.y * 842 for e in s.elements if e.tag == "EP1"
+                      and abs((e.start.y * 842 if y is not None else e.start.x * 1190) - (y if y is not None else x)) < 1)
+    top = along(y=200)
+    assert any(abs(v - (200 - half)) < 0.5 for v in top) and any(abs(v - (234 + half)) < 0.5 for v in top)
+    for line, (lo, hi) in ((top, (100, 500)), (along(y=400), (100, 500)), (along(x=100), (200, 400))):
+        stops = [lo] + line + [hi]
+        assert max(b - a for a, b in zip(stops, stops[1:])) <= step * 1.02
+        assert min(b - a for a, b in zip(line, line[1:])) > mm_to_pt(900, 100)
+    # The bearer-end piers stay where they were.
+    assert 300 in [round(v) for v in along(x=100)] and 300 in [round(v) for v in along(x=500)]
+
+
+def test_no_engaged_piers_drawn_without_a_suspended_floor():
+    import pymupdf
+    from app import pdf as P
+    pg = pymupdf.open().new_page(width=1190, height=842)
+    pg.insert_text((50, 50), "FLOOR PLAN SCALE 1:100", fontsize=8)
+    s = _sheet([_el("member", "SF1", 100, 200, 500, 200)])
+    assert P._engaged_piers_infill(s, pg, "FOOTINGS") == [] and len(s.elements) == 1

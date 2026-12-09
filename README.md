@@ -102,6 +102,10 @@ checked before use. It is not for construction.
      - *Bracing check*: the app totals the panels actually drawn on the wall framing plan
        for each direction (type, number, lengths x kN/m) and compares them with the racking
        force - OK, or NOT ADEQUATE with a warning. Re-running the wall sheet updates it.
+       Each wind direction is counted against the walls parallel to it: wind on the plan's top /
+       bottom faces against the walls up the page, on its left / right faces against the walls
+       across the page (or, from 'long' / 'short' faces, the building's measured long axis).
+       Where Claude's choice contradicts the faces it names, the app corrects it and warns.
      - *Member and footing calculations*: basis, working and result for the key decisions
        (roof load widths, lintels / beams, bearers / joists, columns, footing / slab, tie-down).
        Each result is compared with the schedules by tag: where the section differs (e.g. calc
@@ -421,9 +425,12 @@ hold even if Claude slips:
   (SF - under brick / block base walls) and any edge / internal beam whose schedule or callout
   mentions brick / block / masonry carries a solid red wall line (3.25 pt) down the middle of its
   dashed footing band. Engaged piers (EP) are small filled red rectangles on that line (350 x 230
-  to scale, long side along the wall), drawn as the engineers draw them: at bearer ends and under
-  columns on the wall above only. The rest (max 1800 centres, each side of every opening) is the
-  typical base-wall note. Engaged piers need no bored pier of their own but may sit on one - P1s
+  to scale, long side along the wall): at bearer ends, under columns on the wall above, under
+  each side of every coded opening on a loadbearing base wall (not within 900 mm of another
+  engaged pier), then more at equal centres wherever the gap between wall ends, junctions and
+  engaged piers is over 1800 (`ENGAGED_PIER_MAX_CTRS_MM`; `ENGAGED_PIER_INFILL=0` leaves those
+  to the typical base-wall note, as before). Only where the sheet has bearers (a suspended
+  floor), never on a garage slab edge. Engaged piers need no bored pier of their own but may sit on one - P1s
   go at corners, steps, AJs and max 3000 centres (a P1 callout saying 1800 is put back to 3000),
   and a P1 within 900 mm of an engaged pier is moved under it while that spacing holds. An engaged pier
   within 900 mm of another on the same wall (`ENGAGED_PIER_MERGE_MM`) is merged into it, keeping
