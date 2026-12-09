@@ -1306,3 +1306,56 @@ def test_pier_named_by_another_item_is_scheduled():
     assert [x.tag for x in s.schedule] == ["SF1", "P1", "P2", "BP1", "BP2"] and "P2" in w[0]
     assert s.schedule[2].text == "600 DIA MASS CONCRETE BORED PIER TO SANDSTONE"
     assert referenced_piers(s, "F") == []  # scheduled now: nothing more
+
+
+def _saw_mill_footings():
+    from app.schemas import Element, MarkupSheet, Point, ScheduleItem
+    pt = Point(x=0.1, y=0.1)
+
+    def co(t):
+        return Element(kind="callout", tag="", start=pt, end=pt, text=t)
+    return MarkupSheet.model_construct(schedule=[
+        ScheduleItem(tag="SF1", text="450W x 450 DEEP STRIP FOOTING 4/L11TM TOP AND BOTTOM"),
+        ScheduleItem(tag="P1", text="450 DIA BORED PIER TO SANDSTONE"),
+        ScheduleItem(tag="B1", text="2/240x45 F7 TP CONTINUOUS BEARER AT 1800 CTRS")], elements=[
+        co("SF1 450W X 450 DEEP STRIP FOOTING, 4/L11TM TOP AND BOTTOM, N25, 50 COVER, SPANNING BETWEEN P1 PIERS AT "
+           "MAX 3000 CTRS AND AT CORNERS. TYPICAL."),
+        co("P1 450 DIA BORED PIER, N25, 1/N16 CENTRAL LAPPED INTO FOOTING, AT CORNERS, STEPS, AJS AND MAX 3000 CTRS, "
+           "FOUNDED MIN 200 INTO DISTINCTLY WEATHERED SANDSTONE (1.7 - 2.2 M+), 300 KPA. TYPICAL."),
+        co("110 BRICK BASE WALL ON SF1, ENGAGED PIERS AT MAX 1800 CTRS, TO MAX 1500 HIGH; 230 DOUBLE BRICK 1500 - "
+           "2400; OVER 2400 (NORTH END, 2543) BY ENGINEER. TYPICAL.")], notes=[])
+
+
+def test_strip_footing_pier_capacity_built_up_by_the_app():
+    """31 Saw Mill Court: Claude's 15 kN/m x 3.0 = 45 kN < 47.7 kN left out the footing and the 2.5 m
+    double-brick base wall - about 27 kN/m, 80 kN a pier: P1 at max 1700 or 600 dia at 3000."""
+    from app import calcs
+    from app.schemas import CalcItem
+    d = _calc_design()
+    d.external_wall_type = "brick veneer on the west wall, garage and bed 1, clad timber frame elsewhere"
+    d.wall_height = "2400"
+    d.roof_cladding = "Colorbond sheet"
+    d.calculations = [CalcItem(topic="ROOF LOAD WIDTH", basis="x", working="RLW = 4.75 M (EAST 4.9 M)",
+                               result="RLW 4.75 - 4.9 M")]
+    item, w = calcs.strip_footing_piers(d, GeoStub(), _saw_mill_footings())
+    assert item and item.result.startswith("NOT ADEQUATE") and w
+    assert "BASE WALL 230 BRICK x 2.54 M" in item.working and "CAPACITY 450 DIA = 0.159 m2 x 300 kPa = 47.7" \
+        in item.working
+    assert "MAX 1700 CTRS" in item.result and "600 DIA AT 3000 CTRS" in item.result
+    text = "\n".join(calcs.lines(GeoStub(), d, [], [], None, [item]))
+    assert "STRIP FOOTING SF1 ON P1 PIERS - APP CHECK" in text
+
+
+def test_strip_footing_pier_capacity_ok_and_not_stated():
+    from app import calcs
+    s = _saw_mill_footings()
+    s.elements = s.elements[:2]  # no base wall
+    s.elements[1] = s.elements[1].model_copy(update={"text": s.elements[1].text.replace("300 KPA", "1000 KPA")})
+    d = _calc_design()
+    d.external_wall_type, d.wall_height, d.roof_cladding = "clad timber frame", "2400", "sheet"
+    item, w = calcs.strip_footing_piers(d, GeoStub(), s)
+    assert item.result.startswith("OK") and not w
+    s.elements = s.elements[:1]
+    s.schedule[1] = s.schedule[1].model_copy(update={"text": "BORED PIER TO SANDSTONE"})
+    item, w = calcs.strip_footing_piers(d, GeoStub(), s)
+    assert item is None and "isn't stated" in w[0]

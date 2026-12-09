@@ -5,11 +5,12 @@ is totalled here from the panels actually drawn on the wall framing plan."""
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass, field
 
 from . import spelling
-from .schemas import DesignAssessment, GeotechReview, MarkupSheet
+from .schemas import CalcItem, DesignAssessment, GeotechReview, MarkupSheet
 from .snap import bracing_length_mm
 
 METHOD = [
@@ -173,7 +174,8 @@ def _f(x: float) -> str:
 
 
 def lines(geotech: GeotechReview, design: DesignAssessment, checks: list[DirectionCheck],
-          references: list[str], mismatches: dict[int, list[tuple[str, str]]] | None = None) -> list[str]:
+          references: list[str], mismatches: dict[int, list[tuple[str, str]]] | None = None,
+          app_items: list[CalcItem] | None = None) -> list[str]:
     """The calculation sheet as text lines (blank line between items; upper case, house style)."""
     L: list[str] = ["DESIGN BASIS", ""]
     L += [f"-SITE CLASSIFICATION: {_brief(geotech.site_classification, 40)} (AS 2870), {_brief(geotech.ys, 60)}.",
@@ -225,13 +227,24 @@ def lines(geotech: GeotechReview, design: DesignAssessment, checks: list[Directi
         else:
             L += ["-NO RACKING FORCES TO CHECK.", ""]
     members = [(i, c) for i, c in enumerate(design.calculations) if not _bracing_item(c.topic)]
-    if members:
+    extra = list(app_items or [])
+    if members or extra:
         L += ["MEMBER AND FOOTING CALCULATIONS", ""]
+
+        def item(c):
+            return [c.topic, f"-BASIS: {c.basis}", f"-WORKING: {c.working}", f"-RESULT: {c.result}"]
         for i, c in members:
-            L += [c.topic, f"-BASIS: {c.basis}", f"-WORKING: {c.working}", f"-RESULT: {c.result}"]
+            L += item(c)
             for tag, text in (mismatches or {}).get(i, []):
                 L.append(f"-CHECK: THE SCHEDULE SHOWS {text} - DIFFERENT FROM THIS RESULT. ENGINEER TO RESOLVE.")
             L.append("")
+            # The app's own check of the same footing straight after Claude's working.
+            for a in [a for a in extra if re.search(r"STRIP\s+FOOTING", c.topic, re.I)
+                      and re.search(r"STRIP\s+FOOTING", a.topic, re.I)]:
+                L += item(a) + [""]
+                extra.remove(a)
+        for a in extra:
+            L += item(a) + [""]
     L += ["PRELIMINARY CALCULATIONS FOR THE MARK-UP - TO BE VERIFIED BY THE DESIGN ENGINEER."]
     return [spelling.tidy(_plain(x).upper()) for x in L]
 
@@ -300,3 +313,111 @@ def unsized(design: DesignAssessment, sheets: dict) -> list[tuple[str, str]]:
                 continue
             out.append((tag, item.text.upper()))
     return list(dict.fromkeys(out))
+
+
+# Strip footing spanning between bored piers (office practice on class P / fill sites): the load on
+# each pier, unfactored G + Q, against its allowable end bearing. Office unit weights (kPa on the
+# wall face / plan): brick 19 kN/m3 - 110 = 2.1, 230 = 4.4; 190 block 3.0; veneer on frame 2.4;
+# clad frame 0.5; sheet roof + ceiling 0.4 (tile 0.9); roof live 0.25; floor 0.4 + 1.5; concrete 24.
+_KPA = re.compile(r"(\d{2,4})\s*KPA", re.I)
+_CTRS = re.compile(r"MAX\.?\s*(\d{4})\s*(?:MM\s*)?(?:CTRS|CENTRES)", re.I)
+_DIA = re.compile(r"(\d{3,4})\s*(?:MM\s*)?DIA", re.I)
+_RLW = re.compile(r"(?:RLW|ROOF\s+LOAD\s+WIDTH)\D{0,25}?(\d+(?:\.\d+)?)\s*M\b", re.I)
+
+
+def _wall_kpa(wall_type: str) -> tuple[float, str]:
+    t = (wall_type or "").upper()
+    if re.search(r"DOUBLE\s+BRICK|CAVITY|FULL\s+MASONRY|SOLID\s+BRICK", t):
+        return 4.4, "DOUBLE BRICK 4.4 kPa"
+    if re.search(r"BLOCK", t) and not re.search(r"VENEER", t):
+        return 3.0, "190 BLOCK 3.0 kPa"
+    if re.search(r"VENEER|BRICK|MASONRY", t):
+        return 2.4, "BRICK VENEER ON FRAME 2.4 kPa"
+    return 0.5, "CLAD FRAME 0.5 kPa"
+
+
+def _mm(text: str, default: float) -> float:
+    m = re.search(r"(\d+(?:\.\d+)?)\s*(M|MM)?\b", text or "")
+    if not m:
+        return default
+    v = float(m.group(1))
+    return v * 1000 if (m.group(2) or "").upper() == "M" or v < 10 else v
+
+
+def strip_footing_piers(design: DesignAssessment, geotech: GeotechReview,
+                        sheet: MarkupSheet | None) -> tuple[CalcItem | None, list[str]]:
+    """The strip footing's bored piers checked by the app: the line load built up from the footing,
+    the brick base wall at its tallest (double brick over 1500, office practice), the external wall,
+    the roof (RLW from the calculations) and the floor (half the bearer spacing), times the stated
+    pier centres, against the pier's area x the allowable end bearing stated for it. Not adequate ->
+    the max centres for that pier and the diameter needed at the stated centres (31 Saw Mill Court:
+    Claude's 15 kN/m left out the footing and the 2.5 m base wall)."""
+    from .office_checks import base_wall_max_mm
+    if sheet is None:
+        return None, []
+    tags = {s.tag.strip().upper(): s.text for s in sheet.schedule}
+    sf = next((t for t in tags if re.fullmatch(r"SF\d+", t)), None)
+    if not sf:
+        return None, []
+    texts = [f"{s.tag} {s.text}" for s in sheet.schedule] + [e.text or "" for e in sheet.elements
+                                                            if e.kind == "callout"] + list(sheet.notes)
+    sf_texts = [t for t in texts if re.search(rf"\b{sf}\b", t, re.I)]
+    on = [p for t in sf_texts for p in re.findall(r"\b(P\d+)\b", t.upper()) if p in tags]
+    pier = on[0] if on else next((t for t in tags if re.fullmatch(r"P\d+", t)), None)
+    if not pier:
+        return None, []  # strip footing on the ground, not on piers
+    p_texts = [t for t in texts if re.search(rf"\b{pier}\b", t, re.I)]
+    dia = next((float(m.group(1)) for t in p_texts if (m := _DIA.search(t))), None)
+    ctrs = max([float(v) for t in p_texts + sf_texts for v in _CTRS.findall(t)] or [3000.0])
+    kpa = next((float(m.group(1)) for t in p_texts if (m := _KPA.search(t))), None)
+    title = f"STRIP FOOTING {sf} ON {pier} PIERS - APP CHECK"
+    if not dia or not kpa:
+        miss = " and ".join(x for x, v in (("diameter", dia), ("allowable bearing (kPa)", kpa)) if not v)
+        return None, [f"Calculation sheet: {sf} on {pier} piers not checked - the {pier} {miss} isn't stated on "
+                      "the footing sheet"]
+    sw = re.search(r"(\d{3,4})\s*W?\s*[xX]\s*(\d{3,4})", tags[sf] or "")
+    b, d = (float(sw.group(1)), float(sw.group(2))) if sw else (450.0, 450.0)
+    parts: list[tuple[str, float]] = [(f"FOOTING {b / 1000:.2f} x {d / 1000:.2f} x 24", b * d / 1e6 * 24)]
+    h = base_wall_max_mm(sheet)
+    if h:
+        kpa_w, wall = (4.4, "230") if h > 1500 else (2.1, "110")
+        parts.append((f"BASE WALL {wall} BRICK x {h / 1000:.2f} M x {kpa_w}", kpa_w * h / 1000))
+    wk, wname = _wall_kpa(getattr(design, "external_wall_type", ""))
+    wh = _mm(getattr(design, "wall_height", ""), 2400.0)
+    parts.append((f"WALL ({wname}) x {wh / 1000:.1f} M", wk * wh / 1000))
+    calc_text = " ".join(f"{c.topic} {c.working} {c.result}" for c in (getattr(design, "calculations", None) or []))
+    rlws = [float(v) for v in _RLW.findall(calc_text) + _RLW.findall(" ".join(texts)) if 0.5 <= float(v) <= 12]
+    if rlws:
+        rlw, how = max(rlws), "FROM THE CALCULATIONS"
+    else:
+        width = max([r.width_m for r in (getattr(design, "racking", None) or [])] or [7.4])
+        rlw, how = width / 2 + 0.6, "HALF THE BUILDING WIDTH + EAVES, ASSUMED"
+    g_roof = 0.9 if re.search(r"\bTIL", str(getattr(design, "roof_cladding", "") or ""), re.I) else 0.4
+    parts.append((f"ROOF RLW {rlw:.2f} M ({how}) x ({g_roof} + 0.25)", rlw * (g_roof + 0.25)))
+    bsp = [float(v) for t, x in tags.items() if re.fullmatch(r"D?B\d+", t)
+           for v in re.findall(r"AT\s*(?:MAX\.?\s*)?(\d{3,4})\s*(?:MM\s*)?CTRS", x, re.I)]
+    if bsp:
+        flw = max(bsp) / 2000
+        parts.append((f"FLOOR FLW {flw:.2f} M x (0.4 + 1.5)", flw * 1.9))
+    w = sum(v for _, v in parts)
+    load = w * ctrs / 1000
+    area = math.pi * (dia / 1000) ** 2 / 4
+    cap = area * kpa
+    working = "; ".join(f"{k} = {v:.1f}" for k, v in parts) + \
+        f"; w = {w:.1f} kN/m; PIER LOAD = {w:.1f} x {ctrs / 1000:.1f} = {load:.1f} kN; CAPACITY {dia:.0f} DIA = " \
+        f"{area:.3f} m2 x {kpa:.0f} kPa = {cap:.1f} kN"
+    basis = ("UNFACTORED G + Q AGAINST THE ALLOWABLE END BEARING STATED FOR THE PIER; THE FOOTING SPANS BETWEEN "
+             "PIERS (NO BEARING UNDER IT, NO SKIN FRICTION); OFFICE UNIT WEIGHTS - BRICK 19 kN/m3, CONCRETE "
+             "24 kN/m3, SHEET ROOF + CEILING 0.4 kPa (TILE 0.9), ROOF LIVE 0.25 kPa, FLOOR 0.4 + 1.5 kPa; "
+             "BASE WALL AT ITS TALLEST, DOUBLE BRICK OVER 1500")
+    if load <= cap:
+        return CalcItem(topic=title, basis=basis, working=working,
+                        result=f"OK - {load:.1f} kN <= {cap:.1f} kN ({load / cap:.0%} OF CAPACITY)."), []
+    s_max = math.floor(cap / w * 10) * 100  # mm, to the 100 below
+    d_need = math.ceil(math.sqrt(4 * load / (math.pi * kpa)) * 20) * 50  # mm, to the 50 above
+    result = (f"NOT ADEQUATE - {load:.1f} kN > {cap:.1f} kN: {pier} {dia:.0f} DIA AT MAX {s_max:.0f} CTRS, OR "
+              f"{d_need:.0f} DIA AT {ctrs:.0f} CTRS, WHERE THE BASE WALL IS TALLEST. ENGINEER TO CONFIRM.")
+    return CalcItem(topic=title, basis=basis, working=working, result=result), [
+        f"Calculation sheet: {sf} on {pier} piers - pier load {load:.1f} kN ({w:.1f} kN/m x {ctrs / 1000:.1f} m) is "
+        f"more than {dia:.0f} dia x {kpa:.0f} kPa = {cap:.1f} kN: {pier} at max {s_max:.0f} ctrs or {d_need:.0f} dia "
+        "where the base wall is tallest (engineer to confirm)"]

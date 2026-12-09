@@ -108,6 +108,13 @@ checked before use. It is not for construction.
        Where Claude's choice contradicts the faces it names, the app corrects it and warns.
      - *Member and footing calculations*: basis, working and result for the key decisions
        (roof load widths, lintels / beams, bearers / joists, columns, footing / slab, tie-down).
+     - *Strip footing on piers (app check)*: where the strip footing spans between bored piers, the
+       app builds the line load itself - footing (24 kN/m3), brick base wall at its tallest stated
+       height (110 = 2.1 kPa, double brick 4.4 kPa over 1500), external wall (veneer 2.4 kPa, double
+       brick 4.4, block 3.0, clad frame 0.5), roof (RLW from the calculations x 0.4 sheet / 0.9 tile
+       + 0.25 live) and floor (half the bearer spacing x 1.9) - times the stated pier centres, against
+       the pier area x the allowable bearing stated for it. Shown after Claude's own strip footing
+       item; not adequate gives the max centres for that pier and the diameter needed, with a warning.
        Each result is compared with the schedules by tag: where the section differs (e.g. calc
        RB1 2/290x45, schedule RB1 290x35) a CHECK line is added under it and a warning given.
        The sheets are told to use the calculation sizes and never reduce one.

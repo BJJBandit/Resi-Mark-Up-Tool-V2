@@ -4317,7 +4317,15 @@ def _build_markup_pdf(
                 for tag, text in pairs:
                     warnings.append(f"Calculation sheet: {c.topic} gives '{c.result[:80]}' but the schedule shows "
                                     f"'{text}' - resolve before issue")
-            _calc_sheet(out, meta, calcs.lines(geotech, design, checks if walls else [], references, mism))
+            app_items = []
+            foot = sheets.get(SheetKind.FOUNDATION) or sheets.get(SheetKind.FOOTINGS)
+            try:
+                item, msgs = calcs.strip_footing_piers(design, geotech, foot)
+                warnings += msgs
+                app_items += [item] if item else []
+            except Exception as e:
+                warnings.append(f"Calculation sheet: strip footing piers not checked ({e})")
+            _calc_sheet(out, meta, calcs.lines(geotech, design, checks if walls else [], references, mism, app_items))
         except Exception as e:
             warnings.append(f"Calculation sheet not produced: {e}")
     try:  # the sheets' notes, after the calculation sheet
