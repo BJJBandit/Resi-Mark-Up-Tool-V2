@@ -1231,6 +1231,12 @@ def test_bracing_on_external_wall_goes_on_the_inside_face():
     def inside(p):  # the building: 100-400 x 100-400
         return 100 <= p.x <= 400 and 100 <= p.y <= 400
 
+    def veneer(p):  # brick veneer: 8 pt of outer leaf / cavity outside the frame line reads as building
+        return 100 <= p.x <= 400 and 92 <= p.y <= 400
+
+    r = snap_bracing(geo, pymupdf.Point(150, 96), pymupdf.Point(200, 96), 50, veneer)
+    assert r is not None and r[0].y > 101.65
+
     r = snap_bracing(geo, pymupdf.Point(150, 96), pymupdf.Point(200, 96), 50, inside)  # drawn outside
     assert r is not None and r[0].y > 101.65  # moved to the inside face
     r = snap_bracing(geo, pymupdf.Point(304.5, 150), pymupdf.Point(304.5, 200), 50, inside)

@@ -661,14 +661,17 @@ def snap_bracing(geo: Geometry, p: pymupdf.Point, q: pymupdf.Point, length_pt: f
             mid = best
     side = SIDE_OFFSET if c0 >= c else -SIDE_OFFSET
     if inside is not None:
-        probe = thick / 2 + 6.0
-
         def at(off):
             return pymupdf.Point(mid, c + off) if horizontal else pymupdf.Point(c + off, mid)
 
-        plus, minus = inside(at(probe)), inside(at(-probe))
-        if plus != minus:  # an external wall: the inside face
-            side = SIDE_OFFSET if plus else -SIDE_OFFSET
+        # Probed a little way out each side: a brick veneer's outer leaf and cavity still read as
+        # building beside the frame line, so a single probe close in can't tell the outside.
+        def open_side(sign):
+            return any(not inside(at(sign * (thick / 2 + k))) for k in (6.0, 10.0, 14.0, 18.0))
+
+        plus_out, minus_out = open_side(1), open_side(-1)
+        if plus_out != minus_out:  # an external wall: the inside face
+            side = -SIDE_OFFSET if plus_out else SIDE_OFFSET
     cc = c + side
     s, e = mid - length / 2, mid + length / 2
     if horizontal:
