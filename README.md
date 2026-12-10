@@ -620,6 +620,9 @@ hold even if Claude slips:
 - **Bracing on the inside face of external walls**: a bracing panel on an external wall is drawn
   on the building side of it (the building outline tells inside from out); on an internal wall it
   keeps the side Claude drew it.
+- **Office pier notation on the sheets**: BP = bored pier, MP = masonry (brick) pier, EP = engaged
+  pier (EP1 / EP2). Internally the tags stay P (bored) and BP (brick); only the text written to the
+  PDF and the warnings are renamed (`OFFICE_PIER_TAGS=0` turns it off).
 - **Bearers at their centres, engaged piers where they land**: on the footing / floor sheet the
   bearers running one way are set out from the perimeter wall at their scheduled centres
   ('AT MAX 1800 CTRS'; the last bay takes the remainder; two on one line become one) with

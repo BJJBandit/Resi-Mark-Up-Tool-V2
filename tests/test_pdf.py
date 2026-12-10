@@ -1160,3 +1160,12 @@ def test_ep2_reinforced_engaged_piers_over_1200():
     office_notes(SheetKind.FOOTINGS, s, [], "N3")
     sched = {i.tag: i.text for i in s.schedule}
     assert "TABLE 6.3" in sched["EP2"] and "REINFORCED" not in sched["EP1"]
+
+
+def test_office_pier_notation_on_the_sheets():
+    """Office notation: BP = bored pier, MP = masonry (brick) pier, EP = engaged pier."""
+    from app.pdf import office_pier_tags
+    t = ("P1: 450 DIA BORED PIER. BP1: 230x230 BRICK PIER ON P1. BP2: ... ON P2 600 DIA. "
+         "EP1 / EP2 ENGAGED PIER. NCC P2.1.1. SP1")
+    assert office_pier_tags(t) == ("BP1: 450 DIA BORED PIER. MP1: 230x230 BRICK PIER ON BP1. MP2: ... ON BP2 600 DIA. "
+                                   "EP1 / EP2 ENGAGED PIER. NCC P2.1.1. SP1")

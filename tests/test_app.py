@@ -342,7 +342,7 @@ def test_details_store_and_sheet(client, tmp_path, monkeypatch):
     w = P._details_sheets(out, P.SheetMeta("J", "", "A", "", "01/01/2026"), details, 3)
     assert w == [] and out.page_count == 1
     caps = [a.info["content"] for a in out[0].annots() if a.info.get("subject") == "Detail Caption"]
-    assert caps == ["DETAIL 1 - P1 PIER", "DETAIL 2 - TIE DOWN"]
+    assert caps == ["DETAIL 1 - BP1 PIER", "DETAIL 2 - TIE DOWN"]  # office notation: BP = bored pier
     assert out[0].get_images() and "PIER DETAIL" in out[0].get_text()
     assert client.delete(f"/details/{ids[1]}").json()["deleted"] is True
     assert len(client.get("/details").json()) == 1
