@@ -330,8 +330,21 @@ def tag_colour(tag: str, kind: str = "") -> tuple[float, float, float]:
     return GREY
 
 
-def _info(annot: pymupdf.Annot, subject: str, content: str = "") -> None:
-    annot.set_info(title=AUTHOR, subject=subject, content=content)
+# Office pier notation on the sheets: BP = bored pier, MP = masonry (brick) pier, EP = engaged pier.
+# Internally (Claude's tags, the rules, the checks) bored piers are P and brick piers BP; the
+# names are swapped only in the text written to the PDF and the warnings. One pass, so BP1 -> MP1
+# and P1 -> BP1 never chain; EP1 / SP1 etc. are untouched, and NCC clauses like P2.1.1 are left.
+_PIER_TAG = re.compile(r"\b(B?)P(\d+)\b(?!\.\d)")
+
+
+def office_pier_tags(text: str) -> str:
+    if not text or os.environ.get("OFFICE_PIER_TAGS", "1") == "0":
+        return text
+    return _PIER_TAG.sub(lambda m: ("MP" if m.group(1) else "BP") + m.group(2), text)
+
+
+def _info(annot: pymupdf.Annot, subject: str, content: str = "", renamed: bool = False) -> None:
+    annot.set_info(title=AUTHOR, subject=subject, content=content if renamed else office_pier_tags(content))
 
 
 def _text_width(text: str, fs: float) -> float:
@@ -372,6 +385,7 @@ def _text(
     rect = pymupdf.Rect(rect) & A3
     if rect.is_empty or rect.is_infinite or rect.height < fs * 0.8:
         return None
+    text = office_pier_tags(text)
     kw = {}
     if callout:
         kw.update(callout=callout, line_end=pymupdf.PDF_ANNOT_LE_CLOSED_ARROW)
@@ -379,7 +393,7 @@ def _text(
         rect, text, fontsize=fs, fontname="Helv", text_color=colour, fill_color=fill,
         border_width=border, align=align, **kw,
     )
-    _info(a, subject, text)
+    _info(a, subject, text, renamed=True)
     a.update()
     _editor_style(page, a, text, fs, colour, align)
     return a
@@ -4042,7 +4056,8 @@ def build_markup_pdf(*args, arete_title_block: bool = False, **kwargs) -> tuple[
     on the title block later and prints the same either way); with arete_title_block the title
     block is drawn under each sheet (the calculation sheet stays without one)."""
     with _layout(True):
-        return _build_markup_pdf(*args, arete_title_block=arete_title_block, **kwargs)
+        pdf, warnings = _build_markup_pdf(*args, arete_title_block=arete_title_block, **kwargs)
+    return pdf, [office_pier_tags(w) for w in warnings]
 
 
 def _build_markup_pdf(
