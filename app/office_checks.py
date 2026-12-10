@@ -1085,6 +1085,22 @@ def subfloor_piers_as4773(sheet: MarkupSheet, title: str, masonry: bool = False)
             "900 not counted, Cl 11.4.2); otherwise NCC 5.5 / by the engineer (subfloor bracing to AS 1684)"]
 
 
+_SUBFLOOR_COL = re.compile(r"SUBFLOOR\s+(?:COLUMN|POST)|\bSTUMPS?\b", re.I)
+_DECK_WORDS = re.compile(r"DECK|VERANDAH|PORCH|LANDING|RAMP|STAIR", re.I)
+
+
+def subfloor_columns_not_brick_piers(sheet: MarkupSheet, title: str) -> list[str]:
+    """Office practice (Saw Mill): bearers of the enclosed floor sit on brick piers (to 2400 high),
+    not on steel / timber subfloor columns or stumps - those only where a pier would be over 2400."""
+    tags = sorted({s.tag.strip() for s in sheet.schedule
+                   if _SUBFLOOR_COL.search(s.text or "") and not _DECK_WORDS.search(s.text or "")})
+    if not tags:
+        return []
+    return [f"{title}: {', '.join(tags)} subfloor columns / stumps under the floor bearers - office practice is "
+            "brick piers (230 square to 1500, 230 on 350 square to 2400); a subfloor column only where a pier "
+            "would be over 2400 high - check"]
+
+
 def parapets(sheet: MarkupSheet, title: str, wind: str) -> list[str]:
     """AS 4773.1 Cl 14.9: unreinforced parapets, chimneys and freestanding walls max 600 high and
     height / thickness max 3:1, in N1 - N3 only."""
