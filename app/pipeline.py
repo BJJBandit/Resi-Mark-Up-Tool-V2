@@ -291,8 +291,14 @@ def office_notes(kind: SheetKind, sheet: MarkupSheet, references: list[str] | No
         # The engaged pier as drawn: 350 along the wall x 230 (NCC 5.2.6) - Claude's own EP line may
         # not say which way it runs.
         for i, item in enumerate(sheet.schedule):
-            if re.match(r"EP\d*$", item.tag.strip().upper()) and "ALONG THE WALL" not in item.text.upper():
+            tag = item.tag.strip().upper()
+            if tag == "EP2" or (re.match(r"EP\d*$", tag) and "REINFORCED" in item.text.upper()):
+                sheet.schedule[i] = item.model_copy(update={"text": ep2_text(wind)})
+            elif re.match(r"EP\d*$", tag) and "ALONG THE WALL" not in item.text.upper():
                 sheet.schedule[i] = item.model_copy(update={"text": EP_TEXT})
+        if any(e.kind == "pier" and e.tag.strip().upper() == "EP2" for e in sheet.elements) and \
+                not any(s_.tag.strip().upper() == "EP2" for s_ in sheet.schedule):
+            sheet.schedule.append(ScheduleItem(tag="EP2", text=ep2_text(wind)))
         if not any("5.2.6" in n for n in sheet.notes):
             sheet.notes.append(f"-{EP_NCC_NOTE}")
     strip_footing_pier_spacing(sheet)
@@ -849,6 +855,36 @@ def wet_area_on_slab(design: DesignAssessment, sheet: MarkupSheet, title: str) -
 
 EP_TEXT = ("350 WIDE (ALONG THE WALL) x 230 BRICK ENGAGED PIER BONDED INTO BASE WALL (NCC 2022 HOUSING "
            "PROVISIONS 5.2.6)")
+# AS 4773.1 Table 6.3 (first block, N12): max spacing (m) of reinforced piers along a wall for wall
+# heights 2.4 / 2.7 / 3.0 m; None = not covered (engineered design).
+TABLE_6_3_N12 = {"N1": (3.0, 3.0, 3.0), "N2": (3.0, 3.0, 3.0), "N3": (3.0, 2.4, 1.8), "N4": (1.8, 1.5, 1.2),
+                 "N5": (1.5, None, None), "C1": (2.4, 1.8, 1.2), "C2": (1.5, None, None), "C3": (None, None, None)}
+
+
+def ep2_spacing_m(wind: str, height_m: float = 2.7) -> float | None:
+    """Max centres (m) of reinforced engaged piers (AS 4773.1 Table 6.3, N12) for the wind class and a
+    base wall up to height_m (2.4 / 2.7 / 3.0); None if the table doesn't cover it."""
+    m = re.search(r"\b([NC][1-6])\b", (wind or "").upper())
+    row = TABLE_6_3_N12.get(m.group(1)) if m else None
+    if not row:
+        return None
+    col = 0 if height_m <= 2.4 else 1 if height_m <= 2.7 else 2 if height_m <= 3.0 else None
+    return row[col] if col is not None else None
+
+
+def ep2_text(wind: str) -> str:
+    """EP2: an engaged pier where the base wall is over 1.2 m high - outside NCC 5.2.6, so a reinforced
+    engaged pier to AS 4773.1 Cl 6.7.2."""
+    s24, s27, s30 = (ep2_spacing_m(wind, h) for h in (2.4, 2.7, 3.0))
+    m = re.search(r"\b([NC][1-6])\b", (wind or "").upper())
+
+    def f(v):
+        return f"{v:.1f} M" if v else "BY ENGINEER"
+    spacing = (f"MAX CENTRES ({m.group(1)}, AS 4773.1 TABLE 6.3): {f(s24)} TO 2.4 M HIGH, {f(s27)} TO 2.7 M, "
+               f"{f(s30)} TO 3.0 M" if m else "MAX CENTRES TO AS 4773.1 TABLE 6.3 FOR THE WIND CLASS AND WALL HEIGHT")
+    return ("350 WIDE (ALONG THE WALL) x 230 BRICK REINFORCED ENGAGED PIER BONDED INTO BASE WALL, WHERE THE BASE WALL "
+            "IS OVER 1.2 M HIGH (OUTSIDE NCC 5.2.6): 1/N12 CENTRAL BAR IN A GROUTED POCKET, N12 STARTER FROM THE "
+            f"FOOTING, FIXED TO THE BEARER / WALL PLATE (AS 4773.1 CL 6.7.2). {spacing}. OVER 3.0 M BY ENGINEER")
 # The engineers' typical base-wall note (31 Pulfers Rd, Bruny Island ENG MUPS): the engaged piers
 # along the wall and under the openings are this note, not drawn one by one.
 BASE_WALL_NOTE = ("110 BRICK BASE WALL WITH ENGAGED PIERS AT MAX 1800 CTRS AND UNDER EACH SIDE OF EVERY WINDOW / "
