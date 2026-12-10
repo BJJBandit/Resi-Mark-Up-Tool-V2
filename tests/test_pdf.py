@@ -542,18 +542,19 @@ def test_engaged_piers_under_opening_jambs_and_point_loads():
 
 
 def test_opening_engaged_pier_beside_a_bearer_end_pier_is_merged():
-    """markup 67: 52 engaged piers - jamb / point-load piers 375-660 mm off the bearer-end piers on
-    the same wall. One pier each: the bearer-end one stays; a jamb pier clear of others stays."""
+    """NCC 5.2.6(e): an engaged pier BENEATH each opening side / concentrated load. A jamb / point-load
+    pier within about 300 mm of a bearer-end pier on the same wall is that pier; one further along
+    (Saw Mill: the SD2130 jamb 680 mm from the bearer-end pier) stays as its own pier."""
     import pymupdf
     from app import pdf as P
-    pg = pymupdf.open().new_page(width=1190, height=842)  # no scale: 25 pt merge reach
+    pg = pymupdf.open().new_page(width=1190, height=842)  # no scale: about 8.6 pt merge reach
     els = [_el("member", "SF1", 100, 200, 500, 200)]
     els += [_el("member", "B1", x, 200, x, 450) for x in (200, 258, 316)]
-    els += [_el("pier", "EP1", x, 200) for x in (218, 200, 258, 300, 316, 380)]
+    els += [_el("pier", "EP1", x, 200) for x in (206, 200, 258, 278, 316, 380)]
     s = _sheet(els)
     out = P._piers_to_engaged(s, pg, "FOOTINGS")
     eps = sorted(round(e.start.x * 1190) for e in s.elements if e.tag == "EP1")
-    assert eps == [200, 258, 316, 380] and any("merged" in o for o in out)
+    assert eps == [200, 258, 278, 316, 380] and any("merged" in o for o in out)
 
 
 def test_strip_footing_bored_piers_at_3000_not_1800():
@@ -1133,3 +1134,29 @@ def test_strip_footing_corner_pier_not_merged_into_deck_column_pad():
     piers = sorted((round(e.start.x * 1190), round(e.start.y * 842)) for e in sh.elements if e.kind == "pier")
     assert piers == [(812, 352), (812, 367)], piers
     assert any("clash" in o for o in out), out
+
+
+
+def test_ep2_reinforced_engaged_piers_over_1200():
+    """Saw Mill (N3): engaged piers where the base wall is over 1.2 m high are EP2 - reinforced to
+    AS 4773.1 Cl 6.7.2 with Table 6.3 centres; a point-load pier on that wall takes the EP2 tag."""
+    import pymupdf
+    from app import pdf as P
+    from app.pipeline import ep2_spacing_m, ep2_text, office_notes
+    from app.schemas import Point, SheetKind
+    assert ep2_spacing_m("N3", 2.4) == 3.0 and ep2_spacing_m("N3", 2.7) == 2.4 and ep2_spacing_m("N4", 3.0) == 1.2
+    assert ep2_spacing_m("C3", 2.4) is None and ep2_spacing_m("", 2.4) is None
+    t = ep2_text("N3")
+    assert "REINFORCED" in t and "6.7.2" in t and "3.0 M TO 2.4 M HIGH, 2.4 M TO 2.7 M, 1.8 M TO 3.0 M" in t
+    pg = pymupdf.open().new_page(width=1190, height=842)
+    W, H = 1190, 842
+    s = _sheet([_el("member", "SF1", 100, 200, 600, 200), _el("member", "SF1", 100, 500, 600, 500),
+                _el("pier", "EP2", 400, 200), _el("pier", "EP1", 400, 500)],
+               [("EP1", "ENGAGED PIER"), ("EP2", "REINFORCED ENGAGED PIER")])
+    pts = [Point(x=250 / W, y=200 / H), Point(x=250 / W, y=500 / H)]
+    P._engaged_piers_at_openings(s, pg, 0, (0, pts), "FOOTINGS")
+    added = {(round(e.start.y * H), e.tag) for e in s.elements if e.kind == "pier" and round(e.start.x * W) == 250}
+    assert added == {(200, "EP2"), (500, "EP1")}
+    office_notes(SheetKind.FOOTINGS, s, [], "N3")
+    sched = {i.tag: i.text for i in s.schedule}
+    assert "TABLE 6.3" in sched["EP2"] and "REINFORCED" not in sched["EP1"]

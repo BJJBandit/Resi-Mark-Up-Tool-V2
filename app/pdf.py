@@ -1190,8 +1190,9 @@ def _masonry_tags(sheet: MarkupSheet) -> set[str]:
     return out
 
 
-# An opening-side / point-load engaged pier within this of another on the same wall is the same pier.
-EP_MERGE_MM = float(os.environ.get("ENGAGED_PIER_MERGE_MM", "900"))
+# An opening-side / point-load engaged pier within this of another on the same wall is the same pier
+# (NCC 5.2.6(e): engaged piers BENEATH each side of openings and concentrated loads).
+EP_MERGE_MM = float(os.environ.get("ENGAGED_PIER_MERGE_MM", "300"))
 
 
 def _engaged_piers_along_walls(page, sheet: MarkupSheet, m: "PlanMap") -> int:
@@ -2943,7 +2944,8 @@ def pts_of(e: Element, w: float, h: float) -> tuple[pymupdf.Point, pymupdf.Point
 def _engaged_piers_at_openings(sheet: MarkupSheet, page: pymupdf.Page, idx: int, wall_points, title: str) -> list[str]:
     """NCC 5.2.6: engaged piers under concentrated roof loads. Each column on the wall sheet (same
     page) that sits on a brick base wall gets a drawn engaged pier, unless one is within EP_MERGE_MM
-    (900). Opening sides are covered by the base-wall note (office practice: not drawn)."""
+    (300). It takes the tag of the nearest engaged pier on that wall (EP2 on a base wall over 1.2 m
+    high). Opening sides are covered by the base-wall note (office practice: not drawn)."""
     if not wall_points or wall_points[0] != idx or not wall_points[1]:
         return []
     from .pipeline import EP_TEXT, non_bearing_footings, on_slab_edge, slab_boxes
@@ -2953,7 +2955,7 @@ def _engaged_piers_at_openings(sheet: MarkupSheet, page: pymupdf.Page, idx: int,
     except Exception:
         scale = None
     reach = mm_to_pt(300, scale) if scale else 8.0
-    twin = mm_to_pt(EP_MERGE_MM, scale) if scale else 20.0
+    twin = mm_to_pt(EP_MERGE_MM, scale) if scale else EP_MERGE_MM / 35.0
     skip, boxes = non_bearing_footings(sheet), slab_boxes(sheet)
     walls = [pts_of(e, w, h) for e in sheet.elements if e.kind == "member" and _prefix(e.tag) == "SF"
              and e.tag.strip().upper() not in skip and not on_slab_edge(e.start, e.end, boxes)]
@@ -2961,7 +2963,9 @@ def _engaged_piers_at_openings(sheet: MarkupSheet, page: pymupdf.Page, idx: int,
         return []
     eps = [pymupdf.Point(e.start.x * w, e.start.y * h) for e in sheet.elements
            if e.kind == "pier" and _prefix(e.tag) == "EP"]
-    added = 0
+    ep_tags = [(pymupdf.Point(e.start.x * w, e.start.y * h), e.tag.strip().upper() or "EP1") for e in sheet.elements
+               if e.kind == "pier" and _prefix(e.tag) == "EP"]
+    added, tags_added = 0, set()
     for pt in wall_points[1]:
         p = pymupdf.Point(pt.x * w, pt.y * h)
         best = None
@@ -2977,12 +2981,15 @@ def _engaged_piers_at_openings(sheet: MarkupSheet, page: pymupdf.Page, idx: int,
         if best is None or any(abs(best - q) <= twin for q in eps):
             continue
         eps.append(best)
-        sheet.elements.append(Element(kind="pier", tag="EP1", start=Point(x=best.x / w, y=best.y / h),
+        same = [(abs(best - q), t) for q, t in ep_tags if abs(best.x - q.x) <= 6 or abs(best.y - q.y) <= 6]
+        tag = min(same)[1] if same else "EP1"
+        sheet.elements.append(Element(kind="pier", tag=tag, start=Point(x=best.x / w, y=best.y / h),
                                       end=Point(x=best.x / w, y=best.y / h), text=""))
+        tags_added.add(tag)
         added += 1
     if not added:
         return []
-    if not any(s.tag.strip().upper() == "EP1" for s in sheet.schedule):
+    if "EP1" in tags_added and not any(s.tag.strip().upper() == "EP1" for s in sheet.schedule):
         sheet.schedule.append(ScheduleItem(tag="EP1", text=EP_TEXT))
     return [f"{title}: {added} engaged pier(s) added under the point loads on the walls above (NCC 5.2.6)"]
 
@@ -3021,7 +3028,7 @@ def _piers_to_engaged(sheet: MarkupSheet, page: pymupdf.Page, title: str) -> lis
     # piers, most in pairs 400-800 apart): one engaged pier. The bearer-end pier is kept - it already
     # sits under the opening side (NCC 5.2.6) - then the one on the wall line.
     twin = mm_to_pt(400, scale) if scale else 8.0
-    near_ep = mm_to_pt(EP_MERGE_MM, scale) if scale else 25.0
+    near_ep = mm_to_pt(EP_MERGE_MM, scale) if scale else EP_MERGE_MM / 35.0
     at_end = mm_to_pt(150, scale) if scale else 4.0
     b_ends = [p for e in sheet.elements if e.kind == "member" and _prefix(e.tag) in ("B", "DB")
               for p in (P_(e), pymupdf.Point(e.end.x * w, e.end.y * h))]

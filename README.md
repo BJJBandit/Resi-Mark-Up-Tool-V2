@@ -426,8 +426,12 @@ hold even if Claude slips:
   typical base-wall note. Engaged piers need no bored pier of their own but may sit on one - P1s
   go at corners, steps, AJs and max 3000 centres (a P1 callout saying 1800 is put back to 3000),
   and a P1 within 900 mm of an engaged pier is moved under it while that spacing holds. An engaged pier
-  within 900 mm of another on the same wall (`ENGAGED_PIER_MERGE_MM`) is merged into it, keeping
-  the bearer-end one. Never on a strip footing described (schedule, callout or note naming it) as
+  within 300 mm of another on the same wall (`ENGAGED_PIER_MERGE_MM`) is merged into it, keeping
+  the bearer-end one - NCC 5.2.6(e) wants one BENEATH each opening side and point load, so a
+  jamb pier further along is its own pier. EP1 is to NCC 5.2.6 (base wall to 1.2 m high); where
+  the base wall is higher the piers are EP2 - reinforced engaged piers (1/N12 central, grouted)
+  to AS 4773.1 Cl 6.7.2, with the Table 6.3 max centres for the job's wind class written into
+  the EP2 schedule line. A point-load pier takes the EP tag already used on its wall. Never on a strip footing described (schedule, callout or note naming it) as
   under a brick veneer, skirt / infill or non-loadbearing masonry - the wall line is still drawn.
 - **NCC 2022 Housing Provisions checks** (warnings for the engineer): engaged piers to 5.2.6 - base
   wall over 1.2 m high, bearers as deep as the 350 pier, a building of more than one storey, or
