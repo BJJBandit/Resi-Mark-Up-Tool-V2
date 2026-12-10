@@ -1243,3 +1243,15 @@ def test_bracing_on_external_wall_goes_on_the_inside_face():
     assert r is not None and r[0].x > 301.15  # internal wall: kept on the side drawn
     r = snap_bracing(geo, pymupdf.Point(297.5, 150), pymupdf.Point(297.5, 200), 50, inside)
     assert r is not None and r[0].x < 301.15
+
+
+def test_subfloor_columns_instead_of_brick_piers_warned():
+    """Saw Mill: B1 on C3 89 SHS subfloor columns - office practice is brick piers to 2400."""
+    from app import office_checks
+    from app.schemas import ScheduleItem
+    s = MarkupSheet.model_construct(source_page_number=1, plan_region=Box(x1=0, y1=0, x2=1, y2=1), elements=[],
+                                    schedule=[ScheduleItem(tag="C3", text="89x3.5 SHS SUBFLOOR COLUMN ON P1"),
+                                              ScheduleItem(tag="C2", text="89x3.5 SHS DECK POST")],
+                                    legend=[], notes=[], classification="", schedule_title="", legend_title="")
+    w = office_checks.subfloor_columns_not_brick_piers(s, "FOOTING PLAN")
+    assert len(w) == 1 and "C3" in w[0] and "C2" not in w[0] and "brick piers" in w[0]

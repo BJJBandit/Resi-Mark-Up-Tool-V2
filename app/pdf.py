@@ -3773,6 +3773,7 @@ def _markup_sheet(out, src, meta: SheetMeta, kind: SheetKind, sheet: MarkupSheet
             warnings += office_checks.strip_footings_ncc(sheet, SHEET_TITLES[kind], meta.site_class, meta.wall_type)
             warnings += office_checks.site_outside_ncc(sheet, SHEET_TITLES[kind], meta.site_class)
             warnings += office_checks.subfloor_piers_as4773(sheet, SHEET_TITLES[kind], meta.masonry)
+            warnings += office_checks.subfloor_columns_not_brick_piers(sheet, SHEET_TITLES[kind])
         warnings += office_checks.stringers(sheet, SHEET_TITLES[kind])
         warnings += office_checks.base_wall_height(sheet, SHEET_TITLES[kind])
         warnings += office_checks.engaged_pier_width(sheet, SHEET_TITLES[kind])
