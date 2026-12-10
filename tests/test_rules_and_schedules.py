@@ -1149,7 +1149,7 @@ def test_as4773_note_when_not_supplied():
     s2 = s.model_copy(deep=True)
     s2.notes = []
     office_notes(K.FOUNDATION, s2, ["AS 4773.1-2015 Masonry in small buildings (pages 20-31)"])
-    assert not any("4773" in n for n in s2.notes)  # supplied: Claude cites it instead
+    assert not any(AS4773_NOTE in n for n in s2.notes)  # supplied: Claude cites it instead
 
 
 def test_scale_from_the_title_block_then_drawing_labels_not_falls():
