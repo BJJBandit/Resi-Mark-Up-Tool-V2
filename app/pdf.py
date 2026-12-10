@@ -2798,6 +2798,8 @@ def _pier_clashes(sheet: MarkupSheet, page: pymupdf.Page, scale: int | None, tit
     def carriers(p):
         return {id(e) for seg, e in members if on(p, seg)}
 
+    strip_ids = {id(e) for _, e in members if _prefix(e.tag) in ("SF", "EB")}
+
     # Piers in pairs across parallel stringers / deck bearers (the ramp / deck joists span between them).
     lines = [(seg, e) for seg, e in members if _prefix(e.tag) in ("ST", "DB")]
     paired = 0
@@ -2847,7 +2849,11 @@ def _pier_clashes(sheet: MarkupSheet, page: pymupdf.Page, scale: int | None, tit
                 continue
             keep, lose = (k, j) if _pier_rank(ek, cols, pk) <= _pier_rank(ej, cols, pj) else (j, k)
             ck, cl = carriers(P_(sheet.elements[keep])), carriers(P_(sheet.elements[lose]))
-            if d <= 1.0 or (cl and cl & ck) or (not cl):
+            # a strip footing's pier (a corner / step) stays unless the one kept is on that footing too
+            strip_lost = {k_ for k_ in cl if k_ in strip_ids} - ck
+            if d > 1.0 and strip_lost:
+                clash.append(f"{ek.tag.strip()} / {ej.tag.strip()} {d / per_mm:.0f} mm apart")
+            elif d <= 1.0 or (cl and cl & ck) or (not cl):
                 drop.add(lose)
                 merged.append(f"{sheet.elements[lose].tag.strip()} {d / per_mm:.0f} mm from "
                               f"{sheet.elements[keep].tag.strip()}")

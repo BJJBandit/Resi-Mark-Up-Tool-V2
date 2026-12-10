@@ -1117,3 +1117,19 @@ def test_bearers_set_out_at_1800_and_engaged_piers_at_their_ends():
     eps = sorted((round(e.start.x * 1190), round((e.start.y * 842 - N) / mm)) for e in sh.elements if e.tag == "EP1")
     assert [y for x, y in eps if x == 100] == [1800, 3600, 5400, 7200], eps
     assert not any(y == 0 for x, y in eps)
+
+
+def test_strip_footing_corner_pier_not_merged_into_deck_column_pad():
+    """Saw Mill: the P1 at the dining's south-east footing corner was merged into the deck column's
+    pad 550 mm away (both on the deck bearer B2), leaving the strip footing corner with no pier."""
+    import pymupdf
+    from app import pdf as P
+    pg = pymupdf.open().new_page(width=1190, height=842)
+    els = [_el("member", "SF1", 700, 352, 812, 352), _el("member", "SF1", 812, 214, 812, 352),
+           _el("member", "B2", 812, 352, 812, 533),
+           _el("pier", "P1", 812, 352), _el("pier", "P1", 812, 367), _el("column", "C2", 812, 367)]
+    sh = _sheet(els, [("P1", "450 DIA BORED PIER"), ("SF1", "450W STRIP"), ("B2", "DECK BEARER")])
+    out = P._pier_clashes(sh, pg, 100, "FOOTINGS")
+    piers = sorted((round(e.start.x * 1190), round(e.start.y * 842)) for e in sh.elements if e.kind == "pier")
+    assert piers == [(812, 352), (812, 367)], piers
+    assert any("clash" in o for o in out), out
