@@ -861,6 +861,13 @@ def test_arete_title_block_layout():
     assert tb["CHECKED BY (SSK-1)"] == ""  # fillable, blank
     assert "ARETE ENGINEERING PTY LTD" in page.get_text()
     assert P.NOTES == notes_before  # layout restored
+    # The title block names the drawing: no heading on the sheet itself.
+    assert not [a for a in page.annots() if a.info.get("subject") == "Title"]
+    s.schedule = [ScheduleItem(tag="B1", text="2/240x45 F7 TP BEARER")]
+    out, _ = P.build_markup_pdf(src.tobytes(), "1 TEST ST", None, None, {K.WALLS: s}, calc_sheet=False,
+                                arete_title_block=True)
+    sched = [a.rect for a in pymupdf.open(stream=out)[0].annots() if a.info.get("subject") == "Schedule"]
+    assert sched and min(r.y0 for r in sched) < 60 and min(r.x0 for r in sched) > 900  # top right corner
 
 
 def test_tighten_region_and_client():
@@ -1255,3 +1262,20 @@ def test_subfloor_columns_instead_of_brick_piers_warned():
                                     legend=[], notes=[], classification="", schedule_title="", legend_title="")
     w = office_checks.subfloor_columns_not_brick_piers(s, "FOOTING PLAN")
     assert len(w) == 1 and "C3" in w[0] and "C2" not in w[0] and "brick piers" in w[0]
+
+
+def test_title_block_fields_one_font_and_size():
+    """Every title block value in the same font and size; a long project title runs on to the
+    address line instead of shrinking (Saw Mill: '31 SAW MILL COURT, AUSTINS FERRY TAS' was 5.5 pt)."""
+    from app import pdf as P
+    src = pymupdf.open()
+    src.new_page(width=1190.55, height=841.89)
+    s = MarkupSheet.model_construct(source_page_number=1, plan_region=Box(x1=0, y1=0, x2=1, y2=1), elements=[],
+                                    schedule=[], legend=[], notes=[], classification="", schedule_title="",
+                                    legend_title="")
+    out, _ = P.build_markup_pdf(src.tobytes(), "31 SAW MILL COURT, AUSTINS FERRY TAS", None, None, {K.FOOTINGS: s},
+                                calc_sheet=False, arete_title_block=True, client="K COTTON")
+    ws = list(pymupdf.open(stream=out)[0].widgets())
+    assert {(w.text_font, w.text_fontsize) for w in ws} == {("Helv", P.TB_FS)}
+    v = {w.field_name.split(" (")[0]: w.field_value for w in ws}
+    assert v["PROJECT TITLE"] == "31 SAW MILL COURT," and v["ADDRESS"] == "AUSTINS FERRY TAS"
