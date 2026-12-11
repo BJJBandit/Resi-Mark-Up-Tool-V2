@@ -861,6 +861,13 @@ def test_arete_title_block_layout():
     assert tb["CHECKED BY (SSK-1)"] == ""  # fillable, blank
     assert "ARETE ENGINEERING PTY LTD" in page.get_text()
     assert P.NOTES == notes_before  # layout restored
+    # The title block names the drawing: no heading on the sheet itself.
+    assert not [a for a in page.annots() if a.info.get("subject") == "Title"]
+    s.schedule = [ScheduleItem(tag="B1", text="2/240x45 F7 TP BEARER")]
+    out, _ = P.build_markup_pdf(src.tobytes(), "1 TEST ST", None, None, {K.WALLS: s}, calc_sheet=False,
+                                arete_title_block=True)
+    sched = [a.rect for a in pymupdf.open(stream=out)[0].annots() if a.info.get("subject") == "Schedule"]
+    assert sched and min(r.y0 for r in sched) < 60 and min(r.x0 for r in sched) > 900  # top right corner
 
 
 def test_tighten_region_and_client():

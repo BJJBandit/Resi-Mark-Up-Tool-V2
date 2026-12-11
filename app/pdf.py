@@ -286,10 +286,10 @@ A3 = pymupdf.Rect(0, 0, 1190.55, 841.89)
 TITLE = pymupdf.Rect(15, 10, 760, 80)
 NOTES = pymupdf.Rect(15, 190, 335, 832)
 PLAN = pymupdf.Rect(15, 150, 905, 600)  # no notes column: the plan takes the left side too
-BAND_TOP = pymupdf.Rect(15, 84, 1180, 146)
-BAND_RIGHT = pymupdf.Rect(912, 150, 1180, 455)
+BAND_TOP = pymupdf.Rect(15, 84, 905, 146)
+BAND_RIGHT = pymupdf.Rect(912, 405, 1180, 832)
 BAND_BOTTOM = pymupdf.Rect(15, 606, 905, 832)
-SCHEDULE = pymupdf.Rect(915, 460, 1180, 832)
+SCHEDULE = pymupdf.Rect(915, 10, 1180, 400)  # top right corner (office practice)
 
 AUTHOR = os.environ.get("MARKUP_AUTHOR", "Resi Mark-Up Tool")
 
@@ -1691,8 +1691,10 @@ def structural_notes(meta: "SheetMeta") -> pymupdf.Document:
 def _new_sheet(out: pymupdf.Document, meta: SheetMeta, title: str, dwg_no: str) -> pymupdf.Page:
     page = out.new_page(width=A3.width, height=A3.height)
     if meta.arete and ARETE_TB.exists():
+        # The title block names the project and the drawing: no heading on the sheet itself.
         _arete_title_block(page, meta, title, dwg_no)
-    _title(page, meta.project, title)
+    else:
+        _title(page, meta.project, title)
     return page
 
 
@@ -3901,10 +3903,10 @@ _ARETE_LAYOUT = {
     "TITLE": pymupdf.Rect(38, 34, 760, 104),
     "NOTES": pymupdf.Rect(38, 190, 335, 708),
     "PLAN": pymupdf.Rect(38, 150, 905, 560),
-    "BAND_TOP": pymupdf.Rect(38, 106, 1154, 146),
-    "BAND_RIGHT": pymupdf.Rect(912, 150, 1154, 455),
+    "BAND_TOP": pymupdf.Rect(38, 106, 905, 146),
+    "BAND_RIGHT": pymupdf.Rect(912, 405, 1154, 708),
     "BAND_BOTTOM": pymupdf.Rect(38, 566, 905, 708),
-    "SCHEDULE": pymupdf.Rect(915, 460, 1154, 708),
+    "SCHEDULE": pymupdf.Rect(915, 34, 1154, 400),  # top right corner, inside the border
     "NOTES_COLS": [pymupdf.Rect(38, 110, 395, 708), pymupdf.Rect(405, 110, 785, 708), pymupdf.Rect(795, 110, 1154, 708)],
 }
 _LAYOUT_LOCK = threading.RLock()
