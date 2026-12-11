@@ -77,7 +77,7 @@ class Job:
 
 # How long a review waits for the answers to its information requests before carrying on
 # as if each were answered "No" (proceed with the stated assumptions).
-INFO_WAIT_MINUTES = float(os.environ.get("INFO_WAIT_MINUTES", "30"))
+INFO_WAIT_MINUTES = float(os.environ.get("INFO_WAIT_MINUTES", "120"))
 # A paused review carries on unchanged after this long (it holds its drawings in memory).
 PAUSE_MAX_MINUTES = float(os.environ.get("PAUSE_MAX_MINUTES", "120"))
 

@@ -152,7 +152,7 @@ def test_information_answers_yes_no_ignore(monkeypatch):
                                               {"answer": "yes", "text": "2700 ceilings"}]
     design = DesignAssessment.model_construct(information_requests=_requests(), assumptions=[])
     out, warnings = pipeline._information(job, [], [], None, design, lambda _: None, {"text_refs": [], "files": []})
-    assert [q["item"] for q in asked[0]] == ["Truss layout", "BAL report", "Ceiling height"]
+    assert [q["item"] for q in asked[0]] == ["Truss layout", "BAL report", "Ceiling height", pipeline.FINAL_CHECK]
     assert len(calls) == 1 and "2700 ceilings" in calls[0] and "BAL report is NOT available" in calls[0]
     assert "Truss layout" not in job.notes  # ignored: not on the sheets
     assert any("BAL-12.5" in a for a in out.assumptions)
@@ -522,7 +522,7 @@ def test_requested_standard_already_uploaded_or_stored_is_read_not_asked(monkeyp
             InfoRequest(item="Truss layout", kind="document", why="girders", assumption="no girders")]
     design = DesignAssessment.model_construct(information_requests=reqs, assumptions=[])
     out, warnings = pipeline._information(job, [], [], None, design, lambda _: None, {"text_refs": [], "files": []})
-    assert [q["item"] for q in asked[0]] == ["Truss layout"]  # only what isn't here
+    assert [q["item"] for q in asked[0]] == ["Truss layout", pipeline.FINAL_CHECK]  # only what isn't here
     names = prepared[0][0]
     assert any("AS 1684.2" in n for n in names) and any("AS 4055" in n for n in names)
     assert "Table 8.18" in prepared[0][1]  # pages picked for what was asked
@@ -597,3 +597,32 @@ def test_finished_reviews_release_their_inputs():
     finally:
         main.JOBS.clear()
         main.JOBS.update(saved)
+
+
+def test_always_asked_before_the_sheets_bearer_spacing_and_final_check(monkeypatch):
+    """The engineer is always asked before the mark-ups are drawn - even when step 2 lists nothing:
+    the bearer spacing (a framed floor) and a last check of the key assumptions."""
+    from app import claude
+    from app.schemas import DesignAssessment
+    calls = []
+    monkeypatch.setattr(claude, "assess_design", lambda p, g, c, notes, r: calls.append(notes) or
+                        DesignAssessment.model_construct(information_requests=[], assumptions=[]))
+    job = pipeline.JobInput(project="x", arch_pdf=b"", geotech_pdf=None, wind_class=None, site_class=None,
+                            construction="timber", notes="")
+    asked = []
+    job.ask = lambda qs: asked.append(qs) or [{"answer": "yes", "text": "2400 CTRS"}, {"answer": "no"}]
+    design = DesignAssessment.model_construct(information_requests=[], assumptions=[], floor_system="suspended timber",
+                                              wind_classification_used="N3", footing_site_class_used="P")
+    out, warnings = pipeline._information(job, [], [], None, design, lambda _: None, {"text_refs": [], "files": []})
+    items = [q["item"] for q in asked[0]]
+    assert items == [pipeline.BEARER_SPACING, pipeline.FINAL_CHECK]
+    assert "Wind: N3" in asked[0][1]["why"] and "Site class: P" in asked[0][1]["why"]
+    assert "Bearer spacing: 2400 CTRS" in job.notes and len(calls) == 1  # step 2 again with it
+    # A slab on ground: no bearer question; No to the last check records nothing.
+    job2 = pipeline.JobInput(project="x", arch_pdf=b"", geotech_pdf=None, wind_class=None, site_class=None,
+                             construction="timber", notes="")
+    asked2 = []
+    job2.ask = lambda qs: asked2.append(qs) or [{"answer": "no"}]
+    d2 = DesignAssessment.model_construct(information_requests=[], assumptions=[], floor_system="slab on ground")
+    pipeline._information(job2, [], [], None, d2, lambda _: None, {"text_refs": [], "files": []})
+    assert [q["item"] for q in asked2[0]] == [pipeline.FINAL_CHECK] and job2.notes == ""
