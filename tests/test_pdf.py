@@ -1169,3 +1169,19 @@ def test_office_pier_notation_on_the_sheets():
          "EP1 / EP2 ENGAGED PIER. NCC P2.1.1. SP1")
     assert office_pier_tags(t) == ("BP1: 450 DIA BORED PIER. MP1: 230x230 BRICK PIER ON BP1. MP2: ... ON BP2 600 DIA. "
                                    "EP1 / EP2 ENGAGED PIER. NCC P2.1.1. SP1")
+
+
+def test_tags_have_no_leader_lines():
+    """Office practice: tags sit beside what they name with no small leader line (callouts keep theirs)."""
+    import pymupdf
+    from app import pdf as P
+    from app.schemas import Box, MarkupSheet, Point, SheetKind
+    src = pymupdf.open()
+    src.new_page(width=1190.55, height=841.89)
+    els = [_el("member", "B1", 300 + 20 * i, 300, 300 + 20 * i, 500) for i in range(12)]
+    els += [_el("pier", "P1", 300 + 20 * i, 300 + 25 * j) for i in range(12) for j in range(9)]
+    s = MarkupSheet.model_construct(source_page_number=1, plan_region=Box(x1=0, y1=0, x2=1, y2=1), elements=els,
+                                    schedule=[], legend=[], notes=[], classification="", schedule_title="",
+                                    legend_title="")
+    out, _ = P.build_markup_pdf(src.tobytes(), "1 TEST ST", None, None, {SheetKind.FOOTINGS: s}, calc_sheet=False)
+    assert not [a for a in pymupdf.open(stream=out)[0].annots() if a.info.get("subject") == "Tag Leader"]

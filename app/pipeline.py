@@ -728,6 +728,46 @@ def _supplied_standard(req: InfoRequest, job: JobInput) -> list[RefDoc]:
     return found
 
 
+FINAL_CHECK = "Anything else before the mark-ups are drawn?"
+BEARER_SPACING = "Bearer spacing"
+BEARER_DEFAULT = "1800 centres (office practice), joists sized to span 1800"
+
+
+def bearers_in(design: DesignAssessment) -> bool:
+    """A framed (bearer and joist) floor in the new work - a suspended timber / steel floor or a deck."""
+    text = " ".join([str(getattr(design, "floor_system", "") or ""), str(getattr(design, "floor_description", "") or "")]
+                    + [str(d) for d in (getattr(design, "deck_areas", None) or [])])
+    return bool(re.search(r"BEARER|JOIST|SUSPENDED\s+(?:TIMBER|STEEL)|TIMBER\s+FLOOR|DECK", text, re.I)) and \
+        not re.fullmatch(r"\s*SLAB ON GROUND\s*", str(getattr(design, "floor_system", "") or ""), re.I)
+
+
+def bearer_spacing_request() -> InfoRequest:
+    return InfoRequest(item=BEARER_SPACING, kind="information",
+                       why="The bearers are set out from the perimeter wall at these centres (the last bay takes "
+                       "the remainder) and the joists are sized to span them. Yes: type the spacing, e.g. "
+                       "'1800 CTRS' or '2400 CTRS UNDER THE DECK'.",
+                       assumption=BEARER_DEFAULT)
+
+
+def final_check(design: DesignAssessment) -> InfoRequest:
+    """The question always asked before the sheets are drawn: the review's key assumptions, so
+    the engineer can correct or add to them (Yes + type it in / upload), or carry on (No)."""
+    def g(k: str) -> str:
+        return str(getattr(design, k, "") or "").strip()
+    facts = [("Wind", g("wind_classification_used")), ("Site class", g("footing_site_class_used")),
+             ("Footings", g("footing_system")), ("Floor", g("floor_system")),
+             ("External walls", g("external_wall_type")), ("Roof", g("roof_construction")),
+             ("Storeys", g("storeys"))]
+    summary = "; ".join(f"{k}: {v}" for k, v in facts if v)
+    return InfoRequest(item=FINAL_CHECK, kind="information",
+                       why=("The sheets are drawn next. Key assumptions from the review - " + summary + ". "
+                            "Yes: type in any correction or extra direction (or upload a document) and the "
+                            "review is updated first.") if summary else
+                       "The sheets are drawn next. Yes: type in any correction or extra direction (or upload "
+                       "a document) and the review is updated first.",
+                       assumption="Proceed with the review as assessed")
+
+
 def _information(job: JobInput, pages, refs: list, geotech: GeotechReview, design: DesignAssessment,
                  progress: Callable[[str], None], extra: dict) -> tuple[DesignAssessment, list[str]]:
     """Ask the engineer about the standards / documents / information step 2 says are missing.
@@ -736,7 +776,7 @@ def _information(job: JobInput, pages, refs: list, geotech: GeotechReview, desig
     assumption (recorded in the direction and assumptions). Ignore: proceed, nothing recorded
     on the sheets."""
     reqs: list[InfoRequest] = list(design.information_requests)
-    if not reqs:
+    if job.ask is None and not reqs:
         return design, []
     warnings, direction, assumed = [], [], []
     typed = False  # information typed in as an answer
@@ -755,6 +795,12 @@ def _information(job: JobInput, pages, refs: list, geotech: GeotechReview, desig
                             "not asked)")
         else:
             ask_reqs.append(r)
+    # Always asked, before any sheet is drawn: the bearer spacing (a framed floor), then the key
+    # assumptions with room to add anything.
+    if job.ask is not None:
+        if bearers_in(design) and not any("BEARER" in r.item.upper() for r in ask_reqs):
+            ask_reqs.append(bearer_spacing_request())
+        ask_reqs.append(final_check(design))
     answers: list[dict] = []
     if ask_reqs and job.ask is not None:
         progress("Waiting for your answers: more information requested")
@@ -767,6 +813,28 @@ def _information(job: JobInput, pages, refs: list, geotech: GeotechReview, desig
         ans = str(a.get("answer", "no")).lower()
         files = a.get("files") or []
         text = str(a.get("text") or "").strip()
+        if r.item == FINAL_CHECK:
+            if ans == "yes" and text:
+                direction.append(f"Before the sheets are drawn: {text}")
+                typed = True
+                warnings.append(f"Added before the sheets were drawn: {text}")
+            if ans == "yes" and files:
+                for name, data in files:
+                    try:
+                        with pymupdf.open(stream=data, filetype="pdf") as d:
+                            other_docs.append(RefDoc(name, data, d.page_count))
+                    except Exception:
+                        warnings.append(f"'{name}' could not be opened as a PDF - not used")
+            continue  # no / ignore: proceed as assessed, nothing recorded
+        if r.item == BEARER_SPACING:
+            if ans == "yes" and text:
+                direction.append(f"Bearer spacing: {text} - schedule the bearers 'AT {text.upper()}' and size "
+                                 "the joists for that span")
+                typed = True
+                warnings.append(f"Bearer spacing given: {text}")
+            else:
+                direction.append(f"Bearer spacing: {BEARER_DEFAULT}")
+            continue
         if ans == "yes" and (files or text):
             for name, data in files:
                 try:

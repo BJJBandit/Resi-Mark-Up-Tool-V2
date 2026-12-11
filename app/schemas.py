@@ -192,9 +192,9 @@ class DesignAssessment(Strict):
         "on it); state each beam's span as 'SPAN x.x m' for the longest span between its supports.")
     information_requests: list[InfoRequest] = Field(
         default_factory=list,
-        description="Standards, documents or information NOT supplied that would materially change the "
-        "design (max 5, most important first). Empty if everything needed was supplied or a safe office "
-        "assumption covers it.")
+        description="Standards, documents or information NOT supplied that the design depends on - every "
+        "input assumed because the documents don't show it (max 8, most important first). Empty only if "
+        "everything needed was supplied.")
 
 
 # ---------------------------------------------------------------------------

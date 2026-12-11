@@ -807,25 +807,7 @@ def _place_labels(page: pymupdf.Page, m: "PlanMap") -> int:
             continue
         _text(page, best, text, fs, colour, subject, align=1, fill=WHITE)
         placed.append(best)
-        # Moved away from what it names: a short leader line back to it.
-        if shape == "line":
-            a_, b_ = geo
-            d_ = b_ - a_
-            t_ = max(0.0, min(1.0, ((best.tl + best.br) * 0.5 - a_).x * d_.x / max(1e-6, d_.x ** 2 + d_.y ** 2)
-                               + ((best.tl + best.br) * 0.5 - a_).y * d_.y / max(1e-6, d_.x ** 2 + d_.y ** 2)))
-            target = a_ + d_ * t_
-        elif shape == "point":
-            c_, r_ = geo
-            v_ = (best.tl + best.br) * 0.5 - c_
-            target = c_ + (v_ / abs(v_)) * r_ if abs(v_) > 1e-6 else c_
-        else:
-            target = pymupdf.Point(min(max((best.x0 + best.x1) / 2, geo.x0), geo.x1),
-                                   min(max((best.y0 + best.y1) / 2, geo.y0), geo.y1))
-        near = pymupdf.Point(min(max(target.x, best.x0), best.x1), min(max(target.y, best.y0), best.y1))
-        # (no leader through a callout ring, pier or column - the tag sits close enough)
-        if abs(near - target) > 6 and not any(_seg_hits_rect(near, target, o + (-0.5, -0.5, 0.5, 0.5))
-                                              for o in m.boxes if not o.contains(target)):
-            _line(page, near, target, colour, 0.5, "Tag Leader")
+        # No leader back to what it names (office practice): the tag sits beside it.
         shown.setdefault(text, []).append(anchor)
     return left_out
 

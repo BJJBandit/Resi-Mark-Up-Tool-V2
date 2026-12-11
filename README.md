@@ -69,7 +69,13 @@ checked before use. It is not for construction.
      - **No** - carry on with the stated assumption; it is added to the direction, the
        assumptions and the warnings.
      - **Ignore** - carry on without noting it on the sheets (listed in the warnings only).
-     With no answer within `INFO_WAIT_MINUTES` (default 30) the review carries on as if
+     - **Always asked**, even when nothing is missing, so no sheet is drawn without the
+       engineer seeing the review first: the **bearer spacing** where the floor is framed
+       (No = 1800 centres, office practice; Yes = type it, e.g. '2400 CTRS') and, last,
+       **Anything else before the mark-ups are drawn?** with the key assumptions (wind, site
+       class, footings, floor, walls, roof) - Yes and type a correction or extra direction
+       (step 2 runs again with it), No to carry on as assessed.
+     With no answer within `INFO_WAIT_MINUTES` (default 120) the review carries on as if
      every answer were No. Closing the pop-up leaves the review waiting; the status card has
      a button to reopen it.
 3. **Mark-up drawings.** Produces one PDF with:

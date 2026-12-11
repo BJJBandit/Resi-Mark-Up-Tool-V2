@@ -509,9 +509,12 @@ def assess_design(
                 "but don't have, the truss layout with girder positions, a BAL report, survey levels). "
                 "For each give why it matters and the assumption you will use if it isn't available - "
                 "and use that assumption in this assessment meanwhile. The engineer is asked about each "
-                "before the sheets are drawn, so list only what matters (max 5); don't ask for anything "
-                "already supplied, covered by the office practice, or that the engineer's direction says "
-                "is not available."
+                "before the sheets are drawn - ask rather than guess: list every design input you had to "
+                "assume because the documents don't show it (e.g. subfloor / base wall heights and ground "
+                "levels where no section or levels give them, the truss layout and girder positions, "
+                "existing structure, BAL, a pier / column type the office rules leave open), most "
+                "important first (max 8); don't ask for anything already supplied or that the engineer's "
+                "direction answers or says is not available."
             ),
         }
     )
