@@ -144,6 +144,8 @@ checked before use. It is not for construction.
    so a set prints the same and can go on the title block later. On the title block the sheet carries no heading of its
    own (the title block names the project and drawing); without it the project and drawing title
    are written at the top left. The schedule is always in the top right corner.
+   Every title block value is in one font and size (Helvetica 8, the template's label size);
+   a project title too long for its line runs on to the address line instead of shrinking.
 
    **Title block fields**: ticking **Add title block to sheets** or **Add structural notes**
    shows a box with every fillable field - client, job no, rev, made by, project title,

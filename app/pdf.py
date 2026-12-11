@@ -1631,8 +1631,34 @@ def _arete_title_block(page: pymupdf.Page, meta: "SheetMeta", title: str, dwg_no
         page.show_pdf_page(page.rect, tpl, 0, overlay=False)
         fields = [(w.field_name, pymupdf.Rect(w.rect), w.text_fontsize) for w in tpl[0].widgets()]
     values = {**_title_block_values(meta), "DRAWING TITLE 1": title, "DRAWING TITLE 2": "", "SHEET NUMBER": dwg_no}
-    for name, r, fs in fields:
-        _tb_field(page, f"{name} ({dwg_no})", r, str(values.get(name, "") or "").upper(), fs or (9 if r.height >= 12 else 7))
+    widths = {name: r.width for name, r, _ in fields}
+    values = _tb_wrap(values, widths, "PROJECT TITLE", "ADDRESS")
+    values = _tb_wrap(values, widths, "DRAWING TITLE 1", "DRAWING TITLE 2")
+    for name, r, _ in fields:
+        _tb_field(page, f"{name} ({dwg_no})", r, str(values.get(name, "") or "").upper(), TB_FS)
+
+
+# Every title block value in one font and size - the template's own label size.
+TB_FS = 8.0
+
+
+def _tb_wrap(values: dict, widths: dict, first: str, second: str) -> dict:
+    """A value too long for its field at TB_FS goes on to the empty field under it (the project
+    title onto the address line, the drawing title onto its second line), split at a comma or
+    a space, so the size stays the same as every other field."""
+    v = str(values.get(first, "") or "").upper()
+    w = widths.get(first)
+    if not v or w is None or second not in widths or str(values.get(second, "") or "").strip() \
+            or _text_width(v, TB_FS) <= w - 3:
+        return values
+    words = v.split()
+    cuts = [k for k in range(len(words) - 1, 0, -1) if words[k - 1].endswith(",")]  # at a comma first
+    cuts += [k for k in range(len(words) - 1, 0, -1) if k not in cuts]
+    for k in cuts:
+        a, b = " ".join(words[:k]), " ".join(words[k:])
+        if _text_width(a, TB_FS) <= w - 3:
+            return {**values, first: a, second: b}
+    return values
 
 
 STRUCT_NOTES = Path(__file__).parent / "assets" / "structural_notes_n2.pdf"
@@ -1663,6 +1689,9 @@ def structural_notes(meta: "SheetMeta") -> pymupdf.Document:
     cleared where the job has no value)."""
     doc = pymupdf.open(STRUCT_NOTES)
     values = _title_block_values(meta)
+    if doc.page_count:
+        widths = {re.sub(r"\s*\(\d+\)\s*$", "", w.field_name or ""): w.rect.width for w in doc[0].widgets()}
+        values = _tb_wrap(values, widths, "PROJECT TITLE", "ADDRESS")
     for page in doc:
         wanted = {}
         for w in page.widgets():
@@ -1679,8 +1708,8 @@ def structural_notes(meta: "SheetMeta") -> pymupdf.Document:
                     doc.xref_set_key(int(parent[1].split()[0]), "V", "()")
         for w in page.widgets():  # fresh widget objects: they read the cleared values
             if wanted.get(w.xref):
-                fs = _fit_fs(wanted[w.xref], w.rect.width, w.text_fontsize or 8)
-                if fs != (w.text_fontsize or 8):  # shrink long values to fit (the DA string holds the size)
+                fs = _fit_fs(wanted[w.xref], w.rect.width, TB_FS)  # one size; smaller only if it can't fit
+                if fs != w.text_fontsize:  # the DA string holds the size
                     doc.xref_set_key(w.xref, "DA", f"(0 0 0 rg /Helv {fs:g} Tf)")
                     w = next(x for x in page.widgets() if x.xref == w.xref)
                 w.field_value = wanted[w.xref]

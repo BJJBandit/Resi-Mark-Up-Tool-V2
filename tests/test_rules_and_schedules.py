@@ -1262,3 +1262,20 @@ def test_subfloor_columns_instead_of_brick_piers_warned():
                                     legend=[], notes=[], classification="", schedule_title="", legend_title="")
     w = office_checks.subfloor_columns_not_brick_piers(s, "FOOTING PLAN")
     assert len(w) == 1 and "C3" in w[0] and "C2" not in w[0] and "brick piers" in w[0]
+
+
+def test_title_block_fields_one_font_and_size():
+    """Every title block value in the same font and size; a long project title runs on to the
+    address line instead of shrinking (Saw Mill: '31 SAW MILL COURT, AUSTINS FERRY TAS' was 5.5 pt)."""
+    from app import pdf as P
+    src = pymupdf.open()
+    src.new_page(width=1190.55, height=841.89)
+    s = MarkupSheet.model_construct(source_page_number=1, plan_region=Box(x1=0, y1=0, x2=1, y2=1), elements=[],
+                                    schedule=[], legend=[], notes=[], classification="", schedule_title="",
+                                    legend_title="")
+    out, _ = P.build_markup_pdf(src.tobytes(), "31 SAW MILL COURT, AUSTINS FERRY TAS", None, None, {K.FOOTINGS: s},
+                                calc_sheet=False, arete_title_block=True, client="K COTTON")
+    ws = list(pymupdf.open(stream=out)[0].widgets())
+    assert {(w.text_font, w.text_fontsize) for w in ws} == {("Helv", P.TB_FS)}
+    v = {w.field_name.split(" (")[0]: w.field_value for w in ws}
+    assert v["PROJECT TITLE"] == "31 SAW MILL COURT," and v["ADDRESS"] == "AUSTINS FERRY TAS"
