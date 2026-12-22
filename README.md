@@ -31,7 +31,7 @@ checked before use. It is not for construction.
        already wrote isn't repeated, and the firm rules never rewrite these notes.
      - The mark-up sheets themselves carry no notes, only the plan, callouts and the
        schedule / legend. Each sheet's classification and notes go on **SHEET NOTES** pages
-       (SSK-N1, ...) after the calculation sheet, headed by the sheet they belong to.
+       (S02-01, ...) before the plans, headed by the sheet they belong to.
      - *Previous mark-up* (optional PDF): an earlier mark-up of this job, from this tool or the
        engineers. Its mark-ups are flattened into the pages and it goes to Claude with the
        references as the starting point: what's right is kept, anything that conflicts with the
@@ -79,7 +79,7 @@ checked before use. It is not for construction.
      every answer were No. Closing the pop-up leaves the review waiting; the status card has
      a button to reopen it.
 3. **Mark-up drawings.** Produces one PDF with:
-   - one marked-up sheet each, in this order (SSK-1, SSK-2 ...): footings (AS 2870) and floor
+   - one marked-up sheet each, in this order (S10-01, S11-01 ...): footings (AS 2870) and floor
      framing or slab, wall framing / racking / blockwork joints, articulation joints, roof
      (rafters only, including the deck), load paths.
      Footings and floor are one sheet ("FOOTING & FLOOR PLAN") or, if you
@@ -144,8 +144,8 @@ checked before use. It is not for construction.
 
    **Add title block to sheets** (tick box, top of the form): every drawing sheet is laid out
    inside the office title block (`app/assets/title_block_a3.pdf`) - border, logo and company
-   details - with the template's fillable form fields (named per sheet, e.g. 'CLIENT (SSK-1)'), filled: project title and job no, drawing title
-   and no (SSK-x), revision, date, status PRELIMINARY, designed / drawn by (initials) and the
+   details - with the template's fillable form fields (named per sheet, e.g. 'CLIENT (S10-01)'), filled: project title and job no, drawing title
+   and no (S10-01 ...), revision, date, status PRELIMINARY, designed / drawn by (initials) and the
    first issue row, and the client (Client box on the form). The mark-up fits inside the border above the title strip. This is the only
    title block; the calculation sheet stays without one. Without the tick the sheets are laid
    out the same way (scaled to fit the title block's drawing area), just without the title block,
@@ -632,6 +632,11 @@ hold even if Claude slips:
 - **Bracing on the inside face of external walls**: a bracing panel on an external wall is drawn
   on the building side of it (the building outline tells inside from out); on an internal wall it
   keeps the side Claude drew it.
+- **Arete drawing numbers**: S01-01 to S01-05 the structural notes, S02-0n the sheet notes, then
+  one series per plan from S10 in the order they're built (e.g. S10-01 footing plan, S11-01 floor
+  framing, S12-01 wall framing, S13-01 roof framing, S14-01 load paths; a set without some of
+  them closes up, as on the Arete sets), S30-0n details ('DETAILS - SHEET n' when more than one)
+  and S90-0n the calculation sheet. The set runs in number order.
 - **Arete drawing format**: notes (callouts) are 8 pt with no box, each with a fine leader (0.3 pt)
   from a short horizontal shoulder at the text to a small filled arrowhead, grouped with the note so
   they move together. Tags and schedules are 8 pt. Line weights follow the Arete drawings: members

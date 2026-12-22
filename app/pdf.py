@@ -1676,7 +1676,7 @@ def _tb_field(page: pymupdf.Page, name: str, rect: pymupdf.Rect, value: str, fon
 def _arete_title_block(page: pymupdf.Page, meta: "SheetMeta", title: str, dwg_no: str) -> None:
     """The office Arete A3 title block under the sheet (border, logo, company details) with the
     template's fillable fields, filled with the job values (blank where there is none). Field
-    names carry the drawing number ('CLIENT (SSK-1)') so every sheet's fields are its own."""
+    names carry the drawing number ('CLIENT (S10-01)') so every sheet's fields are its own."""
     with pymupdf.open(ARETE_TB) as tpl:
         page.show_pdf_page(page.rect, tpl, 0, overlay=False)
         fields = [(w.field_name, pymupdf.Rect(w.rect), w.text_fontsize) for w in tpl[0].widgets()]
@@ -4009,9 +4009,22 @@ def _layout(arete: bool):
 CONT_FS = 7.5
 
 
+def dwg_no(series: int, n: int = 1) -> str:
+    """Arete drawing numbers: series then sheet, e.g. S10-01. S00 cover, S01 general notes,
+    S02 sheet notes, S10 upwards the plans in the order they're built (one series each),
+    S30 details, S90 calculations."""
+    return f"S{series:02d}-{n:02d}"
+
+
+PLAN_SERIES = 10
+NOTES_SERIES = 2
+DETAILS_SERIES = 30
+CALC_SERIES = 90
+
+
 def _sheet_notes(out, meta: SheetMeta, blocks: list[list[str]]) -> None:
     """The mark-up sheets' notes on their own SHEET NOTES pages: for each sheet a heading
-    ('SSK-1 WALL FRAMING PLAN'), its classification and its notes, flowed down three columns."""
+    ('S12-01 WALL FRAMING PLAN'), its classification and its notes, flowed down three columns."""
     blocks = [b for b in blocks if len(b) > 1]
     if not blocks:
         return
@@ -4026,7 +4039,7 @@ def _sheet_notes(out, meta: SheetMeta, blocks: list[list[str]]) -> None:
     n_page = 0
     while lines:
         n_page += 1
-        page = _new_sheet(out, meta, "SHEET NOTES", f"SSK-N{n_page}")
+        page = _new_sheet(out, meta, "SHEET NOTES", dwg_no(NOTES_SERIES, n_page))
         for col in cols:
             if not lines:
                 break
@@ -4053,7 +4066,9 @@ def _details_sheets(out, meta: "SheetMeta", details: list[tuple[str, bytes, str]
     per = 4
     for start in range(0, len(details), per):
         chunk = details[start:start + per]
-        page = _new_sheet(out, meta, "DETAILS", f"SSK-{first_no + start // per}")
+        sheet_no = dwg_no(DETAILS_SERIES, 1 + start // per)
+        page = _new_sheet(out, meta, "DETAILS" if len(details) <= per else f"DETAILS - SHEET {1 + start // per}",
+                          sheet_no)
         cols = 1 if len(chunk) == 1 else 2
         rows = 1 if len(chunk) <= 2 else 2
         gap = 14
@@ -4077,7 +4092,7 @@ def _details_sheets(out, meta: "SheetMeta", details: list[tuple[str, bytes, str]
             except Exception as e:
                 warnings.append(f"Detail '{name}' could not be placed ({e})")
                 continue
-            _detail_title(page, pymupdf.Point(box.x0, box.y1 + 6), start + i + 1, f"SSK-{first_no + start // per}",
+            _detail_title(page, pymupdf.Point(box.x0, box.y1 + 6), start + i + 1, sheet_no,
                           name, cell.x1)
     return warnings
 
@@ -4149,7 +4164,7 @@ def _calc_sheet(out, meta: SheetMeta, lines: list[str]) -> None:
     n_page = 0
     while wrapped:
         n_page += 1
-        page = _new_sheet(out, meta, "CALCULATION SHEET", f"SSK-C{n_page}")
+        page = _new_sheet(out, meta, "CALCULATION SHEET", dwg_no(CALC_SERIES, n_page))
         for col in cols:
             if not wrapped:
                 break
@@ -4163,7 +4178,7 @@ def _calc_sheet(out, meta: SheetMeta, lines: list[str]) -> None:
                       "Calculations")
 
 
-# The order the sheets go in the set (SSK-1, SSK-2 ...), as the engineers issue them: from the
+# The order the sheets go in the set (S10-01, S11-01 ...), as the engineers issue them: from the
 # ground up - footings & floor framing, wall framing, then roof framing.
 SHEET_ORDER = [SheetKind.FOUNDATION, SheetKind.FOOTINGS, SheetKind.FLOOR, SheetKind.WALLS, SheetKind.ARTICULATION,
                SheetKind.ROOF, SheetKind.LOAD_PATHS]
@@ -4319,12 +4334,12 @@ def _build_markup_pdf(
     for kind in SHEET_ORDER:
         if kind not in sheets:
             continue
-        dwg_no = f"SSK-{n}"
+        sheet_no = dwg_no(PLAN_SERIES + n - 1)
         before = out.page_count
         try:
             plan_sheet = sheets.get(SheetKind.WALLS) or sheets.get(SheetKind.FOUNDATION) or sheets.get(SheetKind.FLOOR)
             plan_idx = (plan_sheet.source_page_number - 1) if plan_sheet else None
-            o, w = _markup_sheet(out, src, meta, kind, sheets[kind], dwg_no, plan_idx)
+            o, w = _markup_sheet(out, src, meta, kind, sheets[kind], sheet_no, plan_idx)
             overflow.append(o)
             warnings += w
         except Exception as e:  # keep the rest of the set
@@ -4360,8 +4375,12 @@ def _build_markup_pdf(
             _calc_sheet(out, meta, calcs.lines(geotech, design, checks if walls else [], references, mism))
         except Exception as e:
             warnings.append(f"Calculation sheet not produced: {e}")
-    try:  # the sheets' notes, after the calculation sheet
+    try:  # the sheets' notes (S02) go before the plans, so the set runs in drawing-number order
+        first = out.page_count
         _sheet_notes(out, meta, overflow)
+        n_notes = out.page_count - first
+        if n_notes and first:
+            out.select(list(range(first, first + n_notes)) + list(range(first)))
     except Exception as e:
         warnings.append(f"Sheet notes not produced: {e}")
     if notes_sheets and STRUCT_NOTES.exists():

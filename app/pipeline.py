@@ -496,7 +496,7 @@ def _check_options(job: JobInput, pdf: bytes) -> list[str]:
         names = [w.field_name or "" for p in doc for w in p.widgets()]
     except Exception:
         return out
-    if job.arete_title_block and not any(re.search(r"\(SSK-\d+\)$", n) for n in names):
+    if job.arete_title_block and not any(re.search(r"\(S[1-3]\d-\d\d\)$", n) for n in names):
         out.append("Title block was ticked but is not on the sheets - run the review again and tell the developer")
     if job.notes_sheets and not any(re.search(r"\(\d\)$", n) or n in ("ISSUE DATE - 1", "ADDRESS") for n in names):
         out.append("Structural notes were ticked but are not in the set - run the review again and tell the developer")

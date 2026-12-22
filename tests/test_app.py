@@ -344,7 +344,7 @@ def test_details_store_and_sheet(client, tmp_path, monkeypatch):
     caps = [a.info["content"] for a in out[0].annots() if a.info.get("subject") == "Detail Caption" and a.info["content"]]
     assert caps == ["BP1 PIER DETAIL", "TIE DOWN DETAIL"]  # Arete titles; office notation: BP = bored pier
     bubbles = {a.info["content"] for a in out[0].annots() if a.info.get("subject") == "Detail Bubble"}
-    assert {"01 / SSK-3", "02 / SSK-3"} <= bubbles
+    assert {"01 / S30-01", "02 / S30-01"} <= bubbles
     assert [a.info["content"] for a in out[0].annots() if a.info.get("subject") == "Detail Scale"] == ["N.T.S."] * 2
     assert out[0].get_images() and "PIER DETAIL" in out[0].get_text()
     assert client.delete(f"/details/{ids[1]}").json()["deleted"] is True

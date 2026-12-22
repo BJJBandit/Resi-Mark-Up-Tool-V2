@@ -524,7 +524,7 @@ def test_calc_sheet_has_no_title_block():
     meta = P.SheetMeta("JOB", "J1", "A", "DM", "01/01/2026", arete=True)
     P._calc_sheet(out, meta, calcs.lines(GeoStub(), _calc_design(), [], []))
     texts = " ".join(a.info["content"] for a in out[0].annots())
-    assert "SSK-C1" not in texts and "Job No" not in texts
+    assert "S90-01" not in texts and "Job No" not in texts
 
 
 def test_short_spec_keeps_abbreviations():
@@ -856,11 +856,14 @@ def test_arete_title_block_layout():
     notes_before = P.NOTES
     out, w = P.build_markup_pdf(src.tobytes(), "1 TEST ST", None, None, {K.WALLS: s}, job_no="J1", rev="B",
                                 made_by="DM", calc_sheet=False, arete_title_block=True)
-    page = pymupdf.open(stream=out)[0]
+    doc = pymupdf.open(stream=out)
+    nos = [next(w.field_value for w in p.widgets() if w.field_name.startswith("SHEET NUMBER")) for p in doc]
+    assert nos == ["S02-01", "S10-01"]  # Arete numbers, in number order: sheet notes before the plans
+    page = doc[1]
     tb = {w.field_name: w.field_value for w in page.widgets()}
-    assert tb["SHEET NUMBER (SSK-1)"] == "SSK-1" and tb["PROJECT NUMBER (SSK-1)"] == "J1"
-    assert tb["DRAWING TITLE 1 (SSK-1)"] == "WALL FRAMING PLAN" and tb["DRAWING STATUS (SSK-1)"] == "PRELIMINARY"
-    assert tb["CHECKED BY (SSK-1)"] == ""  # fillable, blank
+    assert tb["SHEET NUMBER (S10-01)"] == "S10-01" and tb["PROJECT NUMBER (S10-01)"] == "J1"
+    assert tb["DRAWING TITLE 1 (S10-01)"] == "WALL FRAMING PLAN" and tb["DRAWING STATUS (S10-01)"] == "PRELIMINARY"
+    assert tb["CHECKED BY (S10-01)"] == ""  # fillable, blank
     assert "ARETE ENGINEERING PTY LTD" in page.get_text()
     assert P.NOTES == notes_before  # layout restored
     # The title block names the drawing: no heading on the sheet itself.
@@ -868,7 +871,7 @@ def test_arete_title_block_layout():
     s.schedule = [ScheduleItem(tag="B1", text="2/240x45 F7 TP BEARER")]
     out, _ = P.build_markup_pdf(src.tobytes(), "1 TEST ST", None, None, {K.WALLS: s}, calc_sheet=False,
                                 arete_title_block=True)
-    sched = [a.rect for a in pymupdf.open(stream=out)[0].annots() if a.info.get("subject") == "Schedule"]
+    sched = [a.rect for a in pymupdf.open(stream=out)[-1].annots() if a.info.get("subject") == "Schedule"]
     assert sched and min(r.y0 for r in sched) < 60 and min(r.x0 for r in sched) > 900  # top right corner
 
 
@@ -895,7 +898,7 @@ def test_tighten_region_and_client():
     out, _ = P.build_markup_pdf(src.tobytes(), "1 TEST ST", None, None, {K.WALLS: sh}, calc_sheet=False,
                                 arete_title_block=True, client="J & K SMITH")
     tb = {w.field_name: w.field_value for w in pymupdf.open(stream=out)[0].widgets()}
-    assert tb["CLIENT (SSK-1)"] == "J & K SMITH"
+    assert tb["CLIENT (S10-01)"] == "J & K SMITH"
 
 
 def test_no_engaged_pier_under_skirt():
@@ -1023,7 +1026,7 @@ def test_structural_notes_sheets_fillable():
     notes = {x.field_name: x.field_value for x in doc[0].widgets()}
     assert notes["CLIENT"] == "J SMITH" and notes["PROJECT NUMBER"] == "J9" and notes["CHECKED BY"] == ""
     sheet = {x.field_name: x.field_value for x in doc[5].widgets()}
-    assert sheet["CLIENT (SSK-1)"] == "J SMITH" and sheet["SHEET NUMBER (SSK-1)"] == "SSK-1"
+    assert sheet["CLIENT (S10-01)"] == "J SMITH" and sheet["SHEET NUMBER (S10-01)"] == "S10-01"
 
 
 def test_dome_pier_note_on_footing_sheets_with_piers():

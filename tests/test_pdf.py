@@ -32,10 +32,10 @@ def test_title_fields_typed_in_the_tool_fill_sheets_and_notes():
     notes = {w.field_name: w.field_value for w in doc[0].widgets()}  # S01-01 first
     assert notes["ADDRESS"] == "12 SMITH ST" and notes["CHECKED BY"] == "JB"
     assert notes["ISSUE DESCRIPTION - 2 (1)"] == "FOR APPROVAL" and notes["ISSUE DESCRIPTION - 1"] == "PRELIMINARY MARK-UP"
-    sheet = next(p for p in doc if any((w.field_name or "").endswith("(SSK-1)") for w in p.widgets()))
+    sheet = next(p for p in doc if any((w.field_name or "").endswith("(S10-01)") for w in p.widgets()))
     tb = {w.field_name: w.field_value for w in sheet.widgets()}
-    assert tb["DRAWING STATUS (SSK-1)"] == "FOR CONSTRUCTION" and tb["ISSUE REVISION - 2 (SSK-1)"] == "B"
-    assert tb["PROJECT NUMBER (SSK-1)"] == "J1"  # untouched defaults stay
+    assert tb["DRAWING STATUS (S10-01)"] == "FOR CONSTRUCTION" and tb["ISSUE REVISION - 2 (S10-01)"] == "B"
+    assert tb["PROJECT NUMBER (S10-01)"] == "J1"  # untouched defaults stay
 
 
 def test_members_follow_an_out_of_square_wall():
