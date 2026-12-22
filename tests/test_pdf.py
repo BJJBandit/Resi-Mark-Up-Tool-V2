@@ -29,7 +29,7 @@ def test_title_fields_typed_in_the_tool_fill_sheets_and_notes():
                                 made_by="DM", calc_sheet=False, arete_title_block=True, notes_sheets=True,
                                 title_fields=typed)
     doc = pymupdf.open(stream=out)
-    notes = {w.field_name: w.field_value for w in doc[0].widgets()}  # S01-01 first
+    notes = {w.field_name: w.field_value for w in doc[1].widgets()}  # S00-01 cover, then S01-01
     assert notes["ADDRESS"] == "12 SMITH ST" and notes["CHECKED BY"] == "JB"
     assert notes["ISSUE DESCRIPTION - 2 (1)"] == "FOR APPROVAL" and notes["ISSUE DESCRIPTION - 1"] == "PRELIMINARY MARK-UP"
     sheet = next(p for p in doc if any((w.field_name or "").endswith("(S10-01)") for w in p.widgets()))
