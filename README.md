@@ -116,7 +116,9 @@ checked before use. It is not for construction.
 
    - a **DETAILS** sheet if you tick **Details** under Sheets to produce: the standard details
      ticked in the **Details** panel on the left (in the order ticked, up to 4 per sheet, each
-     fitted to its cell and captioned 'DETAIL n - NAME'), on the title block when that's on.
+     fitted to its cell and titled as on the Arete drawings: a detail bubble (number over the sheet
+     number), the title underlined ('C1 BASE PLATE DETAIL') and the scale beneath it (from the name,
+     e.g. '... 1:5', else N.T.S.)), on the title block when that's on.
      Add details in the panel (Add details…, drag files onto it, or paste a screenshot / copied
      file with Ctrl+V anywhere outside a text box) - one tile per detail: a JPG or PNG is a tile, **every page of a PDF
      is its own tile** (kept as vector), a **DXF** drawing is drawn to a vector tile (`ezdxf`).
@@ -630,6 +632,10 @@ hold even if Claude slips:
 - **Bracing on the inside face of external walls**: a bracing panel on an external wall is drawn
   on the building side of it (the building outline tells inside from out); on an internal wall it
   keeps the side Claude drew it.
+- **Arete drawing format**: notes (callouts) are 8 pt with no box, each with a fine leader (0.3 pt)
+  from a short horizontal shoulder at the text to a small filled arrowhead, grouped with the note so
+  they move together. Tags and schedules are 8 pt. Line weights follow the Arete drawings: members
+  1.9, bracing 1.4, clouds 0.96, outlines / pier circles / footing faces 0.6, span and slab arrows 0.5.
 - **Office pier notation on the sheets**: BP = bored pier, MP = masonry (brick) pier, EP = engaged
   pier (EP1 / EP2). Internally the tags stay P (bored) and BP (brick); only the text written to the
   PDF and the warnings are renamed (`OFFICE_PIER_TAGS=0` turns it off).

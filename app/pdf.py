@@ -293,6 +293,15 @@ SCHEDULE = pymupdf.Rect(915, 10, 1180, 400)  # top right corner (office practice
 
 AUTHOR = os.environ.get("MARKUP_AUTHOR", "Resi Mark-Up Tool")
 
+# Line weights, as on the Arete drawings (pt): leaders and dimensions 0.24, outlines 0.48 - 0.6,
+# heavy outlines 0.96, members about 1.9.
+LW_LEADER = 0.3
+LW_FINE = 0.5
+LW_OUTLINE = 0.6
+LW_BOLD = 0.96
+LW_HEAVY = 1.4
+LW_MEMBER = 1.9
+
 RED = (1.0, 0.0, 0.0)
 BLUE = (0.0, 0.0, 1.0)
 GREEN = (0.0, 0.5, 0.0)
@@ -395,6 +404,11 @@ def _text(
     )
     _info(a, subject, text, renamed=True)
     a.update()
+    if not callout:  # PyMuPDF writes a callout line (/CL) on every text box: none here
+        try:
+            page.parent.xref_set_key(a.xref, "CL", "null")
+        except Exception:
+            pass
     _editor_style(page, a, text, fs, colour, align)
     return a
 
@@ -534,7 +548,7 @@ def _schedule(page, title: str, items: list[ScheduleItem], legend_title: str, le
     if not entries:
         return
     inner = box.width - 12
-    for fs in (10, 9, 8.5, 8, 7.5, 7, 6.5, 6, 5.5, 5):
+    for fs in (8, 7.5, 7, 6.5, 6, 5.5, 5):  # 8 pt: the Arete drawings' text size
         blocks = []
         for text, colour, head, ltag in entries:
             width = inner - (52 if ltag else 0)
@@ -544,7 +558,7 @@ def _schedule(page, title: str, items: list[ScheduleItem], legend_title: str, le
         if sum(b[4] for b in blocks) + 10 <= box.height:
             break
     used = sum(b[4] for b in blocks) + 12
-    _rect(page, pymupdf.Rect(box.x0, box.y0, box.x1, min(box.y1, box.y0 + used)), BLACK, 1, "Schedule")
+    _rect(page, pymupdf.Rect(box.x0, box.y0, box.x1, min(box.y1, box.y0 + used)), BLACK, LW_OUTLINE, "Schedule")
     y = box.y0 + 5
     for lines, colour, head, ltag, h in blocks:
         if lines != [""]:
@@ -552,7 +566,7 @@ def _schedule(page, title: str, items: list[ScheduleItem], legend_title: str, le
             if ltag:  # bracing legend: sample line + type label
                 dashed = ltag.strip().lower().startswith("d")
                 line_y = y + fs * 1.25 + 2
-                _line(page, (x0, line_y), (x0 + 44, line_y), TEAL, 1.5, "Legend", ltag, dashes=[3, 3] if dashed else None)
+                _line(page, (x0, line_y), (x0 + 44, line_y), TEAL, LW_HEAVY, "Legend", ltag, dashes=[3, 3] if dashed else None)
                 _text(page, pymupdf.Rect(x0 + 8, y - 2, x0 + 44, line_y), ltag, fs, TEAL, "Legend")
                 x0 += 52
             _text(page, pymupdf.Rect(x0, y - 2, box.x1 - 4, y + h + 2), "\n".join(lines), fs, colour, "Schedule" if not head else "Schedule Heading")
@@ -680,7 +694,7 @@ class PlanMap:
 
 
 WHITE = (1.0, 1.0, 1.0)
-TAG_FS = float(os.environ.get("MARKUP_TAG_FONT_SIZE", "9"))  # tags on the plan (P1, EB1, L3 ...)
+TAG_FS = float(os.environ.get("MARKUP_TAG_FONT_SIZE", "8"))  # tags on the plan (P1, EB1, L3 ...)
 
 
 def _seg_hits_rect(p: pymupdf.Point, q: pymupdf.Point, r: pymupdf.Rect) -> bool:
@@ -1036,7 +1050,7 @@ def _slab_line(page, e: Element, a: pymupdf.Point, b: pymupdf.Point, colour, m: 
     """The slab as the engineers mark it: a line across the slab, corner to corner, with an
     arrow at each end, and the slab tag (S1, S2 - the schedule gives the detail) at the
     middle of the line in a tight circle with a white background."""
-    _arrow(page, a, b, colour, 1.25, "Slab", e.text or e.tag, head=4.0)
+    _arrow(page, a, b, colour, LW_FINE, "Slab", e.text or e.tag, head=4.0)
     m.segments.append((a, b))
     spec = (e.text or m.spec(e.tag) or "CONCRETE SLAB").strip().upper()
     label = e.tag.strip().upper() or "SLAB"  # the schedule gives the detail
@@ -1045,7 +1059,7 @@ def _slab_line(page, e: Element, a: pymupdf.Point, b: pymupdf.Point, colour, m: 
     r = max(w, h) / 2 + 1.5  # a circle just clear of the tag
     ring = pymupdf.Rect(mid.x - r, mid.y - r, mid.x + r, mid.y + r)
     c = page.add_circle_annot(ring)
-    c.set_border(width=1.0)
+    c.set_border(width=LW_FINE)
     c.set_colors(stroke=colour, fill=WHITE)
     _info(c, "Slab Callout", f"{label}: {spec}" if not spec.startswith(label) else spec)
     c.update()
@@ -1135,7 +1149,7 @@ def _reentrant_bars(page, sheet: MarkupSheet, m: "PlanMap") -> int:
         for k in range(3):
             centre = c + bis * (footing_half + first + k * gap)
             p, q = centre - t * half_len, centre + t * half_len
-            _line(page, p, q, RED, 1.0, "Re-entrant Bars", "3/N12 2000 LONG RE-ENTRANT BARS")
+            _line(page, p, q, RED, LW_OUTLINE, "Re-entrant Bars", "3/N12 2000 LONG RE-ENTRANT BARS")
             m.segments.append((p, q))
         m.label_requests.append(("line", (c + bis * (footing_half + first) - t * half_len,
                                           c + bis * (footing_half + first) + t * half_len),
@@ -1167,7 +1181,7 @@ def _external_slab_note(sheet: MarkupSheet) -> bool:
     return True
 
 
-MASONRY_WALL_W = 3.25
+MASONRY_WALL_W = 1.4
 _MASONRY_RX = re.compile(r"BRICK|BLOCK|MASONRY|\bMA\b|CORE[- ]?FILLED", re.I)
 
 
@@ -1260,7 +1274,7 @@ def _draw_element(page: pymupdf.Page, e: Element, m: PlanMap) -> None:
         all_dashed = _prefix(e.tag) in ("SF", "EB")  # perimeter footings: both faces dashed (office practice)
         for p, q, dashed in m.bands[id(e)]:
             dashed = dashed or all_dashed
-            _line(page, p, q, colour, 1.0 if dashed else 1.25, f"Member {_prefix(e.tag)}", content,
+            _line(page, p, q, colour, LW_OUTLINE, f"Member {_prefix(e.tag)}", content,
                   dashes=[2, 2] if dashed else None)
             m.segments.append((p, q))
         lines = m.bands[id(e)]
@@ -1278,19 +1292,19 @@ def _draw_element(page: pymupdf.Page, e: Element, m: PlanMap) -> None:
         _slab_line(page, e, a, b, colour, m)
     elif e.kind == "member":
         # Slab diagonal (S): a fine line, as the engineers draw it.
-        width = 1.25 if _prefix(e.tag) == "S" else 3.25 if _prefix(e.tag) in FOOTING_PREFIXES else 2.75
+        width = LW_FINE if _prefix(e.tag) == "S" else LW_MEMBER
         _line(page, a, b, colour, width, f"Member {_prefix(e.tag) or ''}".strip(), content)
         m.segments.append((a, b))
         if e.tag:
             m.label_requests.append(("line", (a, b), e.tag, TAG_FS, colour, "Member Tag"))
     elif e.kind == "span":
-        _arrow(page, a, b, colour, 1.0, "Span", content)
+        _arrow(page, a, b, colour, LW_FINE, "Span", content)
         m.segments.append((a, b))
         if e.tag:
             m.label_requests.append(("line", (a, b), e.tag, TAG_FS, colour, "Member Tag"))
     elif e.kind == "bracing":
         dashed = e.tag.strip().lower().startswith("d")
-        _line(page, a, b, TEAL, 1.5, "Bracing", content, dashes=[3, 3] if dashed else None)
+        _line(page, a, b, TEAL, LW_HEAVY, "Bracing", content, dashes=[3, 3] if dashed else None)
         m.segments.append((a, b))
         if e.tag:
             m.label_requests.append(("line", (a, b), e.tag, TAG_FS, TEAL, "Bracing Tag"))
@@ -1304,13 +1318,13 @@ def _draw_element(page: pymupdf.Page, e: Element, m: PlanMap) -> None:
                 dia = _sizes(m.spec(on_.group(1).upper()))[0]
         r = _scaled(m, (dia or PIER_DEFAULT_MM) / 2, 6.0, 2.5, 16.0)
         _circle = page.add_circle_annot(pymupdf.Rect(a.x - r, a.y - r, a.x + r, a.y + r))
-        _circle.set_border(width=1, dashes=[2, 2])
+        _circle.set_border(width=LW_OUTLINE, dashes=[2, 2])
         _circle.set_colors(stroke=RED)
         _info(_circle, "Pier", content)
         _circle.update()
         if side and m.mm_pt:  # brick / block pier on the bored pier, drawn to its size
             h = _scaled(m, side / 2, 2.0, 1.2, 12.0)
-            _rect(page, pymupdf.Rect(a.x - h, a.y - h, a.x + h, a.y + h), RED, 0.75, "Pier")
+            _rect(page, pymupdf.Rect(a.x - h, a.y - h, a.x + h, a.y + h), RED, LW_OUTLINE, "Pier")
         m.boxes.append(pymupdf.Rect(a.x - r, a.y - r, a.x + r, a.y + r))
         if e.tag:
             m.label_requests.append(("point", (a, r), e.tag, TAG_FS, RED, "Pier Tag"))
@@ -1325,7 +1339,7 @@ def _draw_element(page: pymupdf.Page, e: Element, m: PlanMap) -> None:
         r = pymupdf.Rect(a, b).normalize()
         if r.width < 8 or r.height < 8:
             r = pymupdf.Rect(a.x - 12, a.y - 12, a.x + 12, a.y + 12)
-        _rect(page, r, RED, 1.5, "Cloud", clouds=2)
+        _rect(page, r, RED, LW_BOLD, "Cloud", clouds=2)
         # The cloud's scallops sit on its edge: keep tags clear of the edge, not the inside.
         for p, q in ((r.tl, r.tr), (r.tr, r.br), (r.br, r.bl), (r.bl, r.tl)):
             m.segments.append((p, q))
@@ -1339,8 +1353,8 @@ def _draw_element(page: pymupdf.Page, e: Element, m: PlanMap) -> None:
 # Callouts: boxed notes in the margins with arrow leaders, like the examples
 # ---------------------------------------------------------------------------
 
-CALLOUT_FS = 6.5
-CALLOUT_W = 150.0
+CALLOUT_FS = 8.0  # the Arete drawings' note size
+CALLOUT_W = 185.0
 CALLOUT_MIN_W = 80.0
 
 
@@ -1383,7 +1397,7 @@ def _callout_line_once(items: list, rect: pymupdf.Rect, horizontal: bool) -> lis
         return []
     sized = []
     if horizontal:  # boxes go narrower (and taller) to fit the row
-        room = rect.width - 6 * (len(items) - 1)
+        room = rect.width - ROW_GAP * (len(items) - 1)
         widths = [t[3] for t in items]
         cap = max(widths)
         while cap > CALLOUT_MIN_W and sum(min(w, cap) for w in widths) > room:
@@ -1402,7 +1416,7 @@ def _callout_line_once(items: list, rect: pymupdf.Rect, horizontal: bool) -> lis
         sized = [(a, lines, min(w, rect.width), h) for a, text, lines, w, h in items]
         if sum(t[3] for t in sized) + 5 * (len(sized) - 1) > rect.height:
             return None
-    lo_edge, hi_edge, gap = (rect.x0, rect.x1, 6) if horizontal else (rect.y0, rect.y1, 5)
+    lo_edge, hi_edge, gap = (rect.x0, rect.x1, ROW_GAP) if horizontal else (rect.y0, rect.y1, 5)
     size = [t[2] if horizontal else t[3] for t in sized]
     pos = [(t[0].x if horizontal else t[0].y) - sz / 2 for t, sz in zip(sized, size)]
     for i in range(len(pos)):  # forward: no overlaps, inside the band
@@ -1498,15 +1512,69 @@ def _draw_callouts(page: pymupdf.Page, callouts: list[Element], m: PlanMap, bott
         groups[dst].append(it)
         lay = layout()
     for b in (0, 1, 2):
-        horizontal = bands[b][1]
-        for item, box, lines in lay[b]:
+        row = sorted(lay[b], key=lambda t: t[1].x0)
+        sides = [t[0][0].x < t[1].x0 or (t[0][0].x <= t[1].x1 and t[0][0].x <= (t[1].x0 + t[1].x1) / 2) for t in row]
+        if bands[b][1]:  # a row of notes: the shoulders stay inside the row (not out into the side column)
+            band = bands[b][0]
+            for k, t in enumerate(row):
+                if t[1].x1 + SHOULDER + 2 > band.x1:
+                    sides[k] = True
+                elif t[1].x0 - SHOULDER - 2 < band.x0:
+                    sides[k] = False
+        for (item, box, lines), left in zip(row, sides):
             a = item[0]
-            attach = _callout_attach(a, box, horizontal)
-            _text(page, box, "\n".join(lines), CALLOUT_FS, RED, "Call-out", align=1, border=0.5,
-                  fill=(1, 1, 1), callout=[a, attach])
+            note = _text(page, box, "\n".join(lines), CALLOUT_FS, RED, "Call-out", align=0 if left else 2)
+            knee, attach = _leader(page, note, a, box, left, RED, len(lines), row=bands[b][1])
             m.boxes.append(box)
-            m.segments.append((a, attach))
+            m.segments += [(a, knee), (knee, attach)]
     return unplaced
+
+
+SHOULDER = 6.0  # pt: the leader's horizontal shoulder at the note (Arete drawings)
+ROW_GAP = 2 * SHOULDER + 6  # pt between notes in a row: room for a shoulder from either side
+LEADER_HEAD = (4.0, 1.1)  # pt: filled arrowhead length, half width
+
+
+def _leader(page, note, a: pymupdf.Point, box: pymupdf.Rect, left: bool, colour, n_lines: int = 1,
+            row: bool = False):
+    """An Arete leader: from a short horizontal shoulder level with the note's line nearest the
+    point (the first line, or the last for a note above it), a fine straight line to the point,
+    ending in a small filled arrowhead. Grouped with the note (one item to move in Bluebeam /
+    Acrobat). Returns (knee, attach)."""
+    mids = [box.y0 + 2 + CALLOUT_FS * 0.62 + i * CALLOUT_FS * 1.18 for i in range(max(1, n_lines))]
+    y = min(mids, key=lambda m_: abs(m_ - a.y))
+    if row:  # a note in the row above / below the plan: the shoulder on its edge nearest the point,
+        y = box.y1 - 0.5 if a.y > box.y1 else box.y0 + 0.5  # so the leader never runs back over the text
+    attach = pymupdf.Point(box.x0 - 1 if left else box.x1 + 1, y)
+    knee = attach + pymupdf.Point(-SHOULDER if left else SHOULDER, 0)
+    d = a - knee
+    n = abs(d)
+    parts = []
+    line = page.add_polyline_annot([a, knee, attach])
+    line.set_border(width=LW_LEADER)
+    line.set_colors(stroke=colour)
+    _info(line, "Call-out Leader")
+    line.update()
+    parts.append(line)
+    if n > LEADER_HEAD[0] * 1.5:
+        u = d / n
+        v = pymupdf.Point(-u.y, u.x)
+        base = a - u * LEADER_HEAD[0]
+        head = page.add_polygon_annot([a, base + v * LEADER_HEAD[1], base - v * LEADER_HEAD[1]])
+        head.set_border(width=LW_LEADER)
+        head.set_colors(stroke=colour, fill=colour)
+        _info(head, "Call-out Leader")
+        head.update()
+        parts.append(head)
+    if note is not None:  # grouped with the note: moved and deleted together
+        doc = page.parent
+        for x in parts:
+            try:
+                doc.xref_set_key(x.xref, "IRT", f"{note.xref} 0 R")
+                doc.xref_set_key(x.xref, "RT", "/Group")
+            except Exception:
+                pass
+    return knee, attach
 
 
 # ---------------------------------------------------------------------------
@@ -3971,7 +4039,7 @@ def _sheet_notes(out, meta: SheetMeta, blocks: list[list[str]]) -> None:
                       "\n".join(chunk), CONT_FS, BLACK, "Notes")
 
 
-DETAIL_CAPTION_FS = 9.0
+DETAIL_CAPTION_FS = 11.0  # the Arete drawings' detail titles
 
 
 def _details_sheets(out, meta: "SheetMeta", details: list[tuple[str, bytes, str]], first_no: int) -> list[str]:
@@ -3995,7 +4063,7 @@ def _details_sheets(out, meta: "SheetMeta", details: list[tuple[str, bytes, str]
             r, c = divmod(i, cols)
             cell = pymupdf.Rect(area.x0 + c * (cw + gap), area.y0 + r * (ch + gap),
                                 area.x0 + c * (cw + gap) + cw, area.y0 + r * (ch + gap) + ch)
-            avail = pymupdf.Rect(cell.x0, cell.y0, cell.x1, cell.y1 - 20)
+            avail = pymupdf.Rect(cell.x0, cell.y0, cell.x1, cell.y1 - 38)  # room for the title and scale
             try:
                 if kind == "pdf":
                     with pymupdf.open(stream=data, filetype="pdf") as d:
@@ -4009,10 +4077,47 @@ def _details_sheets(out, meta: "SheetMeta", details: list[tuple[str, bytes, str]
             except Exception as e:
                 warnings.append(f"Detail '{name}' could not be placed ({e})")
                 continue
-            cap = pymupdf.Rect(cell.x0, box.y1 + 4, cell.x1, box.y1 + 20)  # straight under the detail
-            _text(page, cap, f"DETAIL {start + i + 1} - {name}".upper(), DETAIL_CAPTION_FS, BLACK, "Detail Caption",
-                  align=1)
+            _detail_title(page, pymupdf.Point(box.x0, box.y1 + 6), start + i + 1, f"SSK-{first_no + start // per}",
+                          name, cell.x1)
     return warnings
+
+
+_SCALE_IN_NAME = re.compile(r"\b1\s*:\s*(\d+)\b")
+
+
+def detail_title_text(name: str) -> tuple[str, str]:
+    """(title, scale) for a detail, as on the Arete drawings: 'C1 BASE PLATE DETAIL', '1 : 5'.
+    The title ends in DETAIL / SECTION / ELEVATION (DETAIL added when it doesn't); the scale is
+    the one in the name, else N.T.S. (a standard detail fitted to the sheet)."""
+    m_ = _SCALE_IN_NAME.search(name or "")
+    title = _SCALE_IN_NAME.sub("", name or "").strip(" -_,").upper() or "DETAIL"
+    if not re.search(r"\b(DETAILS?|SECTIONS?|ELEVATIONS?|PLAN)\b", title):
+        title += " DETAIL"
+    return title, (f"1 : {m_.group(1)}" if m_ else "N.T.S.")
+
+
+def _detail_title(page, at: pymupdf.Point, number: int, sheet_no: str, name: str, x_max: float) -> None:
+    """The Arete detail title under a detail, from its left edge: the detail bubble (number
+    over the sheet number), the title underlined and the scale beneath it."""
+    title, scale = detail_title_text(name)
+    r = 11.0
+    c = pymupdf.Point(at.x + r, at.y + r)
+    ring = page.add_circle_annot(pymupdf.Rect(c.x - r, c.y - r, c.x + r, c.y + r))
+    ring.set_border(width=LW_OUTLINE)
+    ring.set_colors(stroke=BLACK)
+    _info(ring, "Detail Bubble", f"{number:02d} / {sheet_no}")
+    ring.update()
+    _line(page, (c.x - r, c.y), (c.x + r, c.y), BLACK, LW_LEADER, "Detail Bubble")
+    _text(page, pymupdf.Rect(c.x - r, c.y - r + 1, c.x + r, c.y), f"{number:02d}", 7, BLACK, "Detail Bubble", align=1)
+    _text(page, pymupdf.Rect(c.x - r - 4, c.y, c.x + r + 4, c.y + r), sheet_no, 5.5, BLACK, "Detail Bubble", align=1)
+    x0 = c.x + r + 5
+    fs = DETAIL_CAPTION_FS
+    while fs > 7 and _text_width(title, fs) > x_max - x0 - 6:
+        fs -= 0.5
+    w = min(_text_width(title, fs), x_max - x0 - 6)
+    _text(page, pymupdf.Rect(x0, at.y + 1, x0 + w + 6, at.y + fs * 1.3 + 3), title, fs, BLACK, "Detail Caption")
+    _line(page, (x0 + 2, at.y + fs * 1.3 + 2), (x0 + 2 + w, at.y + fs * 1.3 + 2), BLACK, LW_FINE, "Detail Caption")
+    _text(page, pymupdf.Rect(x0, at.y + fs * 1.3 + 3, x0 + 80, at.y + fs * 1.3 + 15), scale, 8, BLACK, "Detail Scale")
 
 
 def _fit(area: pymupdf.Rect, w: float, h: float) -> pymupdf.Rect:

@@ -1185,3 +1185,36 @@ def test_tags_have_no_leader_lines():
                                     legend_title="")
     out, _ = P.build_markup_pdf(src.tobytes(), "1 TEST ST", None, None, {SheetKind.FOOTINGS: s}, calc_sheet=False)
     assert not [a for a in pymupdf.open(stream=out)[0].annots() if a.info.get("subject") == "Tag Leader"]
+
+
+def test_detail_title_text_arete():
+    from app.pdf import detail_title_text
+    assert detail_title_text("C1 base plate detail 1:5") == ("C1 BASE PLATE DETAIL", "1 : 5")
+    assert detail_title_text("Floor level change section") == ("FLOOR LEVEL CHANGE SECTION", "N.T.S.")
+    assert detail_title_text("tie down") == ("TIE DOWN DETAIL", "N.T.S.")
+
+
+def test_callouts_arete_leaders():
+    """Arete notes: no box, 8 pt, a fine leader from a shoulder at the text to a small filled
+    arrowhead, grouped with the note."""
+    import pymupdf
+    from app import pdf as P
+    from app.schemas import Box, MarkupSheet, SheetKind
+    src = pymupdf.open()
+    src.new_page(width=1190.55, height=841.89)
+    els = [_el("member", "B1", 300, 300, 700, 300), _el("callout", "", 500, 300).model_copy(update={"text": "B1 2/240X45 F7 TP BEARERS. TYPICAL."})]
+    s = MarkupSheet.model_construct(source_page_number=1, plan_region=Box(x1=0, y1=0, x2=1, y2=1), elements=els,
+                                    schedule=[], legend=[], notes=[], classification="", schedule_title="",
+                                    legend_title="")
+    out, _ = P.build_markup_pdf(src.tobytes(), "1 TEST ST", None, None, {SheetKind.FOOTINGS: s}, calc_sheet=False)
+    doc = pymupdf.open(stream=out)
+    page = doc[0]
+    notes = [a for a in page.annots() if a.info.get("subject") == "Call-out"]
+    leaders = [a for a in page.annots() if a.info.get("subject") == "Call-out Leader"]
+    assert len(notes) == 1 and "/Helv 8" in doc.xref_object(notes[0].xref)
+    assert notes[0].border.get("width", 0) == 0 and "/CL [" not in doc.xref_object(notes[0].xref)  # no box, own leader
+    kinds = sorted(a.type[1] for a in leaders)
+    assert kinds == ["PolyLine", "Polygon"]  # leader with shoulder + filled arrowhead
+    assert all(f"/IRT {notes[0].xref} 0 R" in doc.xref_object(a.xref) for a in leaders)
+    line = next(a for a in leaders if a.type[1] == "PolyLine")
+    assert abs(line.border["width"] - P.LW_LEADER) < 0.01

@@ -255,7 +255,7 @@ def test_footing_practice_checks():
     assert "S1 (N20)" in text
 
 
-def test_tags_do_not_overlap_and_use_9pt():
+def test_tags_do_not_overlap_and_use_8pt():
     from app import pdf as P
     doc = pymupdf.open()
     page = doc.new_page(width=1190, height=842)
@@ -270,7 +270,7 @@ def test_tags_do_not_overlap_and_use_9pt():
     tags = [a for a in page.annots() if a.type[1] == "FreeText"]
     rects = [a.rect for a in tags]
     assert all(not r.intersects(q) for i, r in enumerate(rects) for q in rects[i + 1:])
-    assert all("/Helv 9 Tf" in doc.xref_object(a.xref) or "/Helv 9.0 Tf" in doc.xref_object(a.xref) for a in tags)
+    assert all("/Helv 8 Tf" in doc.xref_object(a.xref) or "/Helv 8.0 Tf" in doc.xref_object(a.xref) for a in tags)
     assert any(a.info["content"] == "EB1" for a in tags)
 
 
@@ -362,7 +362,9 @@ def test_callouts_do_not_overlap_or_cross():
     for i, r in enumerate(rects):
         for q in rects[i + 1:]:
             assert (r & q).is_empty or (r & q).get_area() < 1
-    legs = [(pymupdf.Point(a.vertices[0]), pymupdf.Point(a.vertices[1])) for a in boxes]
+    leaders = [a for a in page.annots() if a.info["subject"] == "Call-out Leader" and a.type[1] == "PolyLine"]
+    assert len(leaders) == len(boxes)
+    legs = [(pymupdf.Point(a.vertices[0]), pymupdf.Point(a.vertices[1])) for a in leaders]  # point to shoulder
 
     def side(a, b, c):
         return (c.x - a.x) * (b.y - a.y) - (c.y - a.y) * (b.x - a.x)
