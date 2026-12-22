@@ -858,7 +858,7 @@ def test_arete_title_block_layout():
                                 made_by="DM", calc_sheet=False, arete_title_block=True)
     doc = pymupdf.open(stream=out)
     nos = [next(w.field_value for w in p.widgets() if w.field_name.startswith("SHEET NUMBER")) for p in doc]
-    assert nos == ["S02-01", "S10-01"]  # Arete numbers, in number order: sheet notes before the plans
+    assert nos == ["S01-01", "S10-01"]  # Arete numbers, in number order: sheet notes before the plans
     page = doc[1]
     tb = {w.field_name: w.field_value for w in page.widgets()}
     assert tb["SHEET NUMBER (S10-01)"] == "S10-01" and tb["PROJECT NUMBER (S10-01)"] == "J1"
@@ -1284,3 +1284,22 @@ def test_title_block_fields_one_font_and_size():
     assert {(w.text_font, w.text_fontsize) for w in ws} == {("Helv", P.TB_FS)}
     v = {w.field_name.split(" (")[0]: w.field_value for w in ws}
     assert v["PROJECT TITLE"] == "31 SAW MILL COURT," and v["ADDRESS"] == "AUSTINS FERRY TAS"
+
+
+def test_sheet_notes_arete_numbers():
+    """Sheet notes continue the Arete notes series after the general notes (S01-06 with the
+    five structural notes sheets, else S01-01), notes numbered 1, 2 ... under each sheet."""
+    from app import pdf as P
+    src = pymupdf.open()
+    src.new_page(width=1190.55, height=841.89)
+    s = MarkupSheet.model_construct(source_page_number=1, plan_region=Box(x1=0, y1=0, x2=1, y2=1), elements=[],
+                                    schedule=[], legend=[], notes=["-FIRST NOTE.", "SECOND NOTE."],
+                                    classification="WIND N2", schedule_title="", legend_title="")
+    out, _ = P.build_markup_pdf(src.tobytes(), "1 TEST ST", None, None, {K.WALLS: s}, calc_sheet=False,
+                                arete_title_block=True, notes_sheets=True)
+    doc = pymupdf.open(stream=out)
+    nos = [next((w.field_value for w in p.widgets() if w.field_name.startswith("SHEET NUMBER")), "") for p in doc]
+    assert nos[5:] == ["S01-06", "S10-01"]
+    text = doc[5].get_text()
+    assert "S10-01 WALL FRAMING PLAN" in text and "WIND N2" in text
+    assert "1. FIRST NOTE." in text and "2. SECOND NOTE." in text and "-FIRST" not in text

@@ -4010,21 +4010,36 @@ CONT_FS = 7.5
 
 
 def dwg_no(series: int, n: int = 1) -> str:
-    """Arete drawing numbers: series then sheet, e.g. S10-01. S00 cover, S01 general notes,
-    S02 sheet notes, S10 upwards the plans in the order they're built (one series each),
+    """Arete drawing numbers: series then sheet, e.g. S10-01. S00 cover, S01 notes (the general
+    notes, then the sheet notes), S10 upwards the plans in the order they're built (one series each),
     S30 details, S90 calculations."""
     return f"S{series:02d}-{n:02d}"
 
 
 PLAN_SERIES = 10
-NOTES_SERIES = 2
+NOTES_SERIES = 1  # the general notes and the sheet notes, as on the Arete sets
 DETAILS_SERIES = 30
 CALC_SERIES = 90
 
 
-def _sheet_notes(out, meta: SheetMeta, blocks: list[list[str]]) -> None:
-    """The mark-up sheets' notes on their own SHEET NOTES pages: for each sheet a heading
-    ('S12-01 WALL FRAMING PLAN'), its classification and its notes, flowed down three columns."""
+def _numbered(notes: list[str], width: float, fs: float) -> list[str]:
+    """Notes numbered as on the Arete general notes: '1. TEXT', run-on lines indented under
+    the text (hanging indent)."""
+    out: list[str] = []
+    space = max(_text_width(" ", fs), 0.1)
+    for i, n in enumerate(notes, 1):
+        lead = f"{i}. "
+        indent = " " * max(1, round(_text_width(lead, fs) / space))
+        lines = _wrap(n.lstrip(" -").strip(), width - _text_width(lead, fs), fs) or [""]
+        out += [lead + lines[0]] + [indent + ln for ln in lines[1:]] + [""]
+    return out
+
+
+def _sheet_notes(out, meta: SheetMeta, blocks: list[list[str]], first_no: int = 1) -> None:
+    """The mark-up sheets' notes on their own pages in the Arete notes series (S01, after the
+    general notes: first_no is the first sheet number), 'SHEET NOTES - SHEET n': for each sheet
+    a heading ('S12-01 WALL FRAMING PLAN'), its classification and its notes numbered 1, 2 ...,
+    flowed down three columns."""
     blocks = [b for b in blocks if len(b) > 1]
     if not blocks:
         return
@@ -4034,12 +4049,16 @@ def _sheet_notes(out, meta: SheetMeta, blocks: list[list[str]]) -> None:
     for b in blocks:
         if lines:
             lines += [""]
-        lines += [b[0] + " - NOTES:", ""] + [x for n in b[1:] for x in (_wrap(n, width, CONT_FS) + [""])]
+        lines += [b[0], ""]
+        notes = b[1:]
+        if notes and not notes[0].lstrip().startswith("-"):  # the classification, unnumbered
+            lines += _wrap(notes[0], width, CONT_FS) + [""]
+            notes = notes[1:]
+        lines += _numbered(notes, width, CONT_FS)
     per_line = CONT_FS * 1.18
-    n_page = 0
+    pages: list[list[list[str]]] = []
     while lines:
-        n_page += 1
-        page = _new_sheet(out, meta, "SHEET NOTES", dwg_no(NOTES_SERIES, n_page))
+        page_cols = []
         for col in cols:
             if not lines:
                 break
@@ -4047,6 +4066,12 @@ def _sheet_notes(out, meta: SheetMeta, blocks: list[list[str]]) -> None:
             chunk, lines = lines[:n], lines[n:]
             while chunk and not chunk[0]:
                 chunk = chunk[1:]
+            page_cols.append(chunk)
+        pages.append(page_cols)
+    for k, page_cols in enumerate(pages):
+        title = "SHEET NOTES" if len(pages) == 1 else f"SHEET NOTES - SHEET {k + 1}"
+        page = _new_sheet(out, meta, title, dwg_no(NOTES_SERIES, first_no + k))
+        for col, chunk in zip(cols, page_cols):
             if chunk:
                 _text(page, pymupdf.Rect(col.x0, col.y0, col.x1, col.y0 + _text_height(len(chunk), CONT_FS)),
                       "\n".join(chunk), CONT_FS, BLACK, "Notes")
@@ -4375,9 +4400,13 @@ def _build_markup_pdf(
             _calc_sheet(out, meta, calcs.lines(geotech, design, checks if walls else [], references, mism))
         except Exception as e:
             warnings.append(f"Calculation sheet not produced: {e}")
-    try:  # the sheets' notes (S02) go before the plans, so the set runs in drawing-number order
+    try:  # the sheets' notes (S01, after the general notes) go before the plans, so the set runs in drawing-number order
         first = out.page_count
-        _sheet_notes(out, meta, overflow)
+        n_general = 0
+        if notes_sheets and STRUCT_NOTES.exists():
+            with pymupdf.open(STRUCT_NOTES) as t:
+                n_general = t.page_count
+        _sheet_notes(out, meta, overflow, first_no=n_general + 1)
         n_notes = out.page_count - first
         if n_notes and first:
             out.select(list(range(first, first + n_notes)) + list(range(first)))
