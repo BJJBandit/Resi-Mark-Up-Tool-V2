@@ -640,7 +640,7 @@ hold even if Claude slips:
   one series per plan from S10 in the order they're built (e.g. S10-01 footing plan, S11-01 floor
   framing, S12-01 wall framing, S13-01 roof framing, S14-01 load paths; a set without some of
   them closes up, as on the Arete sets), S30-0n details ('DETAILS - SHEET n' when more than one)
-  and S90-0n the calculation sheet. The set runs in number order.
+  and the calculation sheet (never on the title block, not in the register). The set runs in number order.
 - **Arete drawing format**: notes (callouts) are 8 pt with no box, each with a fine leader (0.3 pt)
   from a short horizontal shoulder at the text to a small filled arrowhead, grouped with the note so
   they move together. Tags and schedules are 8 pt. Line weights follow the Arete drawings: members

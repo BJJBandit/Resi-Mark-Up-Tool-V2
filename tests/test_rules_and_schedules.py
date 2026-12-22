@@ -525,6 +525,8 @@ def test_calc_sheet_has_no_title_block():
     P._calc_sheet(out, meta, calcs.lines(GeoStub(), _calc_design(), [], []))
     texts = " ".join(a.info["content"] for a in out[0].annots())
     assert "S90-01" not in texts and "Job No" not in texts
+    assert not list(out[0].widgets()) and "ARETE ENGINEERING" not in out[0].get_text()  # never the title block
+    assert meta.register == []  # and not in the cover sheet's drawing register
 
 
 def test_short_spec_keeps_abbreviations():
@@ -1327,3 +1329,4 @@ def test_cover_sheet_register():
     nos = [t for t in texts if re.fullmatch(r"S\d\d-\d\d", t)]
     assert nos == ["S00-01", "S01-01", "S01-02", "S01-03", "S01-04", "S01-05", "S01-06", "S10-01", "S11-01"]
     assert "GENERAL NOTES - SHEET 1" in texts and "WHS NOTES - SHEET 2" in texts and "WALL FRAMING PLAN" in texts
+
