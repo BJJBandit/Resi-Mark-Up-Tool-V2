@@ -1822,7 +1822,8 @@ def structural_notes(meta: "SheetMeta") -> pymupdf.Document:
 
 def _new_sheet(out: pymupdf.Document, meta: SheetMeta, title: str, dwg_no: str) -> pymupdf.Page:
     page = out.new_page(width=A3.width, height=A3.height)
-    meta.register.append((dwg_no, title))
+    if meta.arete:  # drawings on the title block go in the cover sheet's register (never the calculation sheet)
+        meta.register.append((dwg_no, title))
     if meta.arete and ARETE_TB.exists():
         # The title block names the project and the drawing: no heading on the sheet itself.
         _arete_title_block(page, meta, title, dwg_no)
@@ -4232,7 +4233,8 @@ CALC_FS = 7.0
 
 def _calc_sheet(out, meta: SheetMeta, lines: list[str]) -> None:
     """The calculation sheet: text flowed down three columns, continued on further pages.
-    No title block on it (whatever the drawing sheets have), so the text uses the full page."""
+    Never on the title block (whatever the drawing sheets have) and not in the cover sheet's
+    drawing register, so the text uses the full page."""
     meta = dataclasses.replace(meta, arete=False)
     cols = CALC_COLS
     width = min(c.width for c in cols) - 8
