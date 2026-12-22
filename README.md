@@ -633,7 +633,10 @@ hold even if Claude slips:
 - **Bracing on the inside face of external walls**: a bracing panel on an external wall is drawn
   on the building side of it (the building outline tells inside from out); on an internal wall it
   keeps the side Claude drew it.
-- **Arete drawing numbers**: S01-01 to S01-05 the structural notes, then the sheet notes (S01-06 ...), then
+- **Cover sheet** (with the title block): the set opens with S00-01 COVER SHEET as on the Arete
+  sets - STRUCTURAL DRAWINGS, the project and address, and the drawing register (drawing no.,
+  title, rev, date) of every sheet in the set, the structural notes included.
+- **Arete drawing numbers**: S00-01 the cover sheet, S01-01 to S01-05 the structural notes, then the sheet notes (S01-06 ...), then
   one series per plan from S10 in the order they're built (e.g. S10-01 footing plan, S11-01 floor
   framing, S12-01 wall framing, S13-01 roof framing, S14-01 load paths; a set without some of
   them closes up, as on the Arete sets), S30-0n details ('DETAILS - SHEET n' when more than one)

@@ -858,8 +858,8 @@ def test_arete_title_block_layout():
                                 made_by="DM", calc_sheet=False, arete_title_block=True)
     doc = pymupdf.open(stream=out)
     nos = [next(w.field_value for w in p.widgets() if w.field_name.startswith("SHEET NUMBER")) for p in doc]
-    assert nos == ["S01-01", "S10-01"]  # Arete numbers, in number order: sheet notes before the plans
-    page = doc[1]
+    assert nos == ["S00-01", "S01-01", "S10-01"]  # Arete numbers, in number order: cover, sheet notes, plans
+    page = doc[2]
     tb = {w.field_name: w.field_value for w in page.widgets()}
     assert tb["SHEET NUMBER (S10-01)"] == "S10-01" and tb["PROJECT NUMBER (S10-01)"] == "J1"
     assert tb["DRAWING TITLE 1 (S10-01)"] == "WALL FRAMING PLAN" and tb["DRAWING STATUS (S10-01)"] == "PRELIMINARY"
@@ -897,7 +897,7 @@ def test_tighten_region_and_client():
                                      legend_title="")
     out, _ = P.build_markup_pdf(src.tobytes(), "1 TEST ST", None, None, {K.WALLS: sh}, calc_sheet=False,
                                 arete_title_block=True, client="J & K SMITH")
-    tb = {w.field_name: w.field_value for w in pymupdf.open(stream=out)[0].widgets()}
+    tb = {w.field_name: w.field_value for w in pymupdf.open(stream=out)[1].widgets()}
     assert tb["CLIENT (S10-01)"] == "J & K SMITH"
 
 
@@ -1022,10 +1022,10 @@ def test_structural_notes_sheets_fillable():
     out, w = P.build_markup_pdf(src.tobytes(), "1 TEST ST", None, None, {K.WALLS: sh}, calc_sheet=False,
                                 arete_title_block=True, client="J SMITH", job_no="J9", made_by="DM", notes_sheets=True)
     doc = pymupdf.open(stream=out)
-    assert doc.page_count == 6 and "S01-01" in doc[0].get_text() and "S01-05" in doc[4].get_text()
-    notes = {x.field_name: x.field_value for x in doc[0].widgets()}
+    assert doc.page_count == 7 and "S01-01" in doc[1].get_text() and "S01-05" in doc[5].get_text()
+    notes = {x.field_name: x.field_value for x in doc[1].widgets()}
     assert notes["CLIENT"] == "J SMITH" and notes["PROJECT NUMBER"] == "J9" and notes["CHECKED BY"] == ""
-    sheet = {x.field_name: x.field_value for x in doc[5].widgets()}
+    sheet = {x.field_name: x.field_value for x in doc[6].widgets()}
     assert sheet["CLIENT (S10-01)"] == "J SMITH" and sheet["SHEET NUMBER (S10-01)"] == "S10-01"
 
 
@@ -1299,7 +1299,31 @@ def test_sheet_notes_arete_numbers():
                                 arete_title_block=True, notes_sheets=True)
     doc = pymupdf.open(stream=out)
     nos = [next((w.field_value for w in p.widgets() if w.field_name.startswith("SHEET NUMBER")), "") for p in doc]
-    assert nos[5:] == ["S01-06", "S10-01"]
-    text = doc[5].get_text()
+    assert nos[6:] == ["S01-06", "S10-01"]
+    text = doc[6].get_text()
     assert "S10-01 WALL FRAMING PLAN" in text and "WIND N2" in text
     assert "1. FIRST NOTE." in text and "2. SECOND NOTE." in text and "-FIRST" not in text
+
+
+def test_cover_sheet_register():
+    import re
+    """With the title block the set opens with the Arete cover sheet S00-01: STRUCTURAL
+    DRAWINGS, the project and address, and the drawing register of every sheet in order."""
+    from app import pdf as P
+    src = pymupdf.open()
+    src.new_page(width=1190.55, height=841.89)
+    sh = MarkupSheet.model_construct(source_page_number=1, plan_region=Box(x1=0, y1=0, x2=1, y2=1), elements=[],
+                                     schedule=[], legend=[], notes=["-A NOTE."], classification="",
+                                     schedule_title="", legend_title="")
+    out, w = P.build_markup_pdf(src.tobytes(), "31 SAW MILL COURT, AUSTINS FERRY TAS", None, None,
+                                {K.FOOTINGS: sh, K.WALLS: sh}, calc_sheet=False, arete_title_block=True,
+                                notes_sheets=True, rev="A")
+    doc = pymupdf.open(stream=out)
+    cover = doc[0]
+    tb = {x.field_name: x.field_value for x in cover.widgets()}
+    assert tb["SHEET NUMBER (S00-01)"] == "S00-01" and tb["DRAWING TITLE 1 (S00-01)"] == "COVER SHEET"
+    texts = [a.info["content"] for a in cover.annots() if a.info.get("subject", "").startswith("Cover")]
+    assert texts[:3] == ["STRUCTURAL DRAWINGS", "31 SAW MILL COURT", "AUSTINS FERRY TAS"]
+    nos = [t for t in texts if re.fullmatch(r"S\d\d-\d\d", t)]
+    assert nos == ["S00-01", "S01-01", "S01-02", "S01-03", "S01-04", "S01-05", "S01-06", "S10-01", "S11-01"]
+    assert "GENERAL NOTES - SHEET 1" in texts and "WHS NOTES - SHEET 2" in texts and "WALL FRAMING PLAN" in texts

@@ -1610,6 +1610,8 @@ class SheetMeta:
     # Title block / structural notes field values typed in the tool (base field name -> value,
     # e.g. 'ADDRESS', 'CHECKED BY', 'ISSUE DESCRIPTION - 2'); a value given here wins.
     fields: dict = dataclasses.field(default_factory=dict)
+    # Every sheet made (drawing number, title), for the cover sheet's drawing register.
+    register: list = dataclasses.field(default_factory=list)
     # Column positions from the master sheet (footings first), put on every other sheet drawn
     # on the same page: (page index, [column elements], master sheet title) or None.
     columns: object = None
@@ -1733,6 +1735,57 @@ TB_FIELDS = ["CLIENT", "PROJECT NUMBER", "PROJECT TITLE", "ADDRESS", "SHEET REVI
     f"ISSUE {c} - {i}" for i in range(1, 8) for c in ("REVISION", "DESCRIPTION", "DATE")]
 
 
+def structural_notes_register() -> list[tuple[str, str]]:
+    """(drawing number, title) of the office structural notes sheets, from their own text:
+    'GENERAL NOTES - SHEET 1' ... 'WHS NOTES - SHEET 2', as on the Arete cover sheets."""
+    out: list[tuple[str, str]] = []
+    count: dict[str, int] = {}
+    with pymupdf.open(STRUCT_NOTES) as doc:
+        for i, page in enumerate(doc):
+            t = page.get_text()
+            no = re.search(r"\bS01-\d\d\b", t)
+            kind = "WHS NOTES" if "WHS NOTES" in t else "GENERAL NOTES"
+            count[kind] = count.get(kind, 0) + 1
+            out.append((no.group(0) if no else dwg_no(NOTES_SERIES, i + 1), f"{kind} - SHEET {count[kind]}"))
+    return out
+
+
+def _cover_sheet(meta: "SheetMeta", register: list[tuple[str, str]]) -> pymupdf.Document:
+    """The Arete cover sheet (S00-01) on the title block: STRUCTURAL DRAWINGS, the project and
+    address, and the drawing register (drawing no., title, revision, date) of the whole set."""
+    doc = pymupdf.open()
+    meta.register.append(("S00-01", "COVER SHEET"))
+    page = _new_sheet(doc, meta, "COVER SHEET", dwg_no(0))
+    values = _title_block_values(meta)
+    project = (values.get("PROJECT TITLE") or meta.project or "").upper().strip()
+    address = (values.get("ADDRESS") or "").upper().strip()
+    if not address and "," in project:
+        project, address = (x.strip() for x in project.split(",", 1))
+    cx = (28 + 1162) / 2
+    y = 56.0
+    for text, fs in [("STRUCTURAL DRAWINGS", 30)] + [(project, 30)] * bool(project) + [
+            (ln.strip(), 22) for ln in address.split(",") if ln.strip()]:
+        while fs > 12 and _text_width(text, fs) > 1000:
+            fs -= 1
+        _text(page, pymupdf.Rect(cx - 520, y, cx + 520, y + fs * 1.35), text, fs, BLACK, "Cover", align=1)
+        y += fs * 1.55
+    rev, date = values.get("SHEET REVISION", meta.rev), values.get("SHEET DATE", meta.date)
+    cols = [(cx - 230, cx - 110, "DRAWING NO."), (cx - 110, cx + 110, "DRAWING TITLE"),
+            (cx + 110, cx + 160, "REV"), (cx + 160, cx + 240, "DATE")]
+    y = max(y + 60, 310)
+    for x0, x1, h in cols:
+        _text(page, pymupdf.Rect(x0, y, x1, y + 21), h, 15, BLACK, "Cover Register", align=1)
+    y += 26
+    rows = [("S00-01", "COVER SHEET")] + sorted(dict(register).items())
+    for no, title in rows:
+        for (x0, x1, _), v in zip(cols, (no, title, rev, date)):
+            _text(page, pymupdf.Rect(x0, y, x1, y + 13), str(v or "").upper(), 8.5, BLACK, "Cover Register", align=1)
+        y += 15.6
+        if y > 700:
+            break
+    return doc
+
+
 def structural_notes(meta: "SheetMeta") -> pymupdf.Document:
     """The office structural notes sheets (S01-01 to S01-05, N2) with their title block form
     fields kept fillable and filled with the job values (the template's placeholder text is
@@ -1769,6 +1822,7 @@ def structural_notes(meta: "SheetMeta") -> pymupdf.Document:
 
 def _new_sheet(out: pymupdf.Document, meta: SheetMeta, title: str, dwg_no: str) -> pymupdf.Page:
     page = out.new_page(width=A3.width, height=A3.height)
+    meta.register.append((dwg_no, title))
     if meta.arete and ARETE_TB.exists():
         # The title block names the project and the drawing: no heading on the sheet itself.
         _arete_title_block(page, meta, title, dwg_no)
@@ -4422,4 +4476,12 @@ def _build_markup_pdf(
                                 "wind-dependent notes")
         except Exception as e:
             warnings.append(f"Structural notes not added: {e}")
+    if arete_title_block:
+        try:  # the cover sheet and drawing register go first, as in an issued Arete set
+            register = list(meta.register)
+            if notes_sheets and STRUCT_NOTES.exists():
+                register += structural_notes_register()
+            out.insert_pdf(_cover_sheet(meta, register), start_at=0)
+        except Exception as e:
+            warnings.append(f"Cover sheet not added: {e}")
     return out.tobytes(garbage=3, deflate=True), warnings
