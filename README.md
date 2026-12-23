@@ -633,6 +633,14 @@ hold even if Claude slips:
 - **Bracing on the inside face of external walls**: a bracing panel on an external wall is drawn
   on the building side of it (the building outline tells inside from out); on an internal wall it
   keeps the side Claude drew it.
+- **A sheet per floor**: when the drawing review finds more than one storey of new work, each floor above
+  the ground floor gets its own floor framing and wall framing sheet (when the ground floor one is
+  ticked), marked up on that floor's plan, numbered on in its series with the floor in the title -
+  S11-01 FLOOR FRAMING PLAN - GROUND FLOOR, S11-02 ... - FIRST FLOOR, S11-03 ... - SECOND FLOOR (and
+  the same for the wall framing). The ground floor sheets cover the ground floor only; the roof is
+  matched with the top floor's wall sheet. Upper floor wall sheets get the wall checks (lintels,
+  bracing); the racking check on the calculation sheet stays with the ground floor walls. The
+  storeys are listed in the 'Anything else?' question, so a wrong count can be corrected first.
 - **Cover sheet** (with the title block): the set opens with S00-01 COVER SHEET as on the Arete
   sets - STRUCTURAL DRAWINGS, the project and address, and the drawing register (drawing no.,
   title, rev, date) of every sheet in the set, the structural notes included.

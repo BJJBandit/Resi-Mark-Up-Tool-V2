@@ -13,8 +13,8 @@ from . import claude, refstore, spelling, stock, usage
 from .pdf import build_markup_pdf, extract_pages, format_ranges, render_pages
 from .refpages import page_map, MAX_REF_PAGES, RefDoc, prepare, report
 from .rules import apply_rules, check_geotech
-from .schemas import (SHEET_TITLES, DesignAssessment, Element, GeotechReview, InfoRequest, MarkupSheet, Point,
-                      ScheduleItem, SheetKind)
+from .schemas import (SHEET_TITLES, UPPER_SHEETS, DesignAssessment, Element, GeotechReview, InfoRequest,
+                      MarkupSheet, Point, ScheduleItem, SheetKind, sheet_level, upper_sheets)
 
 
 class ReviewStopped(BaseException):
@@ -276,7 +276,9 @@ def office_notes(kind: SheetKind, sheet: MarkupSheet, references: list[str] | No
     """Standing office notes the sheet always carries (office_rules.md), once, whatever Claude
     wrote: footing sheets with piers - 'DOME TOP OF PIERS TO PREVENT PONDING. TYPICAL.'; footing
     sheets with engaged piers when AS 4773.1 was not supplied - the AS 4773.1 engineer check;
-    the NCC notes (ncc_notes)."""
+    the NCC notes (ncc_notes). Wall sheets of the floors above get the wall notes too."""
+    if kind in (SheetKind.WALLS_1, SheetKind.WALLS_2):
+        kind = SheetKind.WALLS
     ncc_notes(kind, sheet, design, wind)
     if kind not in (SheetKind.FOUNDATION, SheetKind.FOOTINGS):
         return
@@ -629,11 +631,11 @@ def _run(job: JobInput, pages, refs, progress: Callable[[str], None], extra: dic
                 result.sheet_errors[kind] = str(e) or type(e).__name__
 
     def todo() -> list[SheetKind]:
-        return [k for k in _wanted(job) if (k != SheetKind.ARTICULATION or _masonry(design))
+        return [k for k in _wanted(job, design) if (k != SheetKind.ARTICULATION or _masonry(design))
                 and k not in result.planned]
 
     def drop_unwanted() -> None:  # sheets unticked while paused
-        wanted = set(_wanted(job))
+        wanted = set(_wanted(job, design))
         for k in list(result.planned):
             if k not in wanted:
                 result.planned.pop(k, None)
@@ -1207,7 +1209,8 @@ def ledger_tags(sheet: MarkupSheet, title: str) -> list[str]:
             "(ledgers are tagged LD; L is for lintels)"]
 
 
-CALLOUT_SHEETS = {SheetKind.ROOF, SheetKind.WALLS, SheetKind.FOUNDATION, SheetKind.FOOTINGS, SheetKind.FLOOR}
+CALLOUT_SHEETS = {SheetKind.ROOF, SheetKind.WALLS, SheetKind.FOUNDATION, SheetKind.FOOTINGS, SheetKind.FLOOR,
+                  *UPPER_SHEETS}
 MIN_CALLOUTS = 3
 
 
@@ -1440,9 +1443,11 @@ def _build(job: JobInput, result: JobResult) -> None:
     result.compose_warnings()
 
 
-def _wanted(job: JobInput) -> list[SheetKind]:
+def _wanted(job: JobInput, design=None) -> list[SheetKind]:
     """Sheets to produce, in drawing order: footings and floor become one FOOTING & FLOOR
-    sheet when combining is ticked and both are wanted."""
+    sheet when combining is ticked and both are wanted. With the drawing review (design) on a
+    job of more than one storey, each floor above the ground floor gets its own floor framing
+    and wall framing sheet, when the ground floor one is wanted."""
     split = (SheetKind.FOOTINGS, SheetKind.FLOOR)
     if job.sheets:
         wanted = list(job.sheets)
@@ -1452,6 +1457,10 @@ def _wanted(job: JobInput) -> list[SheetKind]:
         wanted = [k for k in SheetKind if k != SheetKind.FOUNDATION]
     if job.combine_foundation and all(k in wanted for k in split):
         wanted = [k for k in wanted if k not in split] + [SheetKind.FOUNDATION]
+    wanted = [k for k in wanted if k not in UPPER_SHEETS]
+    storeys = int(getattr(design, "storeys", 1) or 1) if design is not None else 1
+    if storeys > 1:
+        wanted += [u for k in list(wanted) for u in upper_sheets(k, storeys)]
     return [k for k in SheetKind if k in wanted]
 
 
@@ -1462,6 +1471,8 @@ def can_rerun(result: JobResult, kind: SheetKind) -> bool:
         return False
     if kind in result.sheets:
         return True
+    if kind in UPPER_SHEETS:  # a floor above the ground floor: only on a job with that many storeys
+        return int(getattr(result.design, "storeys", 1) or 1) > sheet_level(kind)
     split = (SheetKind.FOOTINGS, SheetKind.FLOOR)
     if SheetKind.FOUNDATION in result.sheets:
         combined = True  # footings and floor already on one sheet: don't offer them again

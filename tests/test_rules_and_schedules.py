@@ -74,6 +74,52 @@ def test_wanted_sheets():
     assert K.FOUNDATION in _wanted(job([], combine=True)) and K.FOOTINGS not in _wanted(job([], combine=True))
 
 
+def test_wanted_sheets_per_floor():
+    """Each floor above the ground floor gets its own floor and wall framing sheet, when the
+    drawing review finds that many storeys and the ground floor sheet is wanted."""
+    class D:
+        def __init__(self, n):
+            self.storeys = n
+    assert _wanted(job([K.WALLS, K.FLOOR]), D(1)) == [K.WALLS, K.FLOOR]
+    assert _wanted(job([K.WALLS, K.FLOOR, K.ROOF]), D(2)) == [K.ROOF, K.WALLS, K.FLOOR, K.WALLS_1, K.FLOOR_1] \
+        or set(_wanted(job([K.WALLS, K.FLOOR, K.ROOF]), D(2))) == {K.ROOF, K.WALLS, K.FLOOR, K.WALLS_1, K.FLOOR_1}
+    assert set(_wanted(job([K.FOUNDATION, K.WALLS]), D(3))) == {K.FOUNDATION, K.WALLS, K.FLOOR_1, K.FLOOR_2,
+                                                                K.WALLS_1, K.WALLS_2}
+    assert set(_wanted(job([K.ROOF]), D(2))) == {K.ROOF}  # no ground floor wall / floor sheet: none above
+    assert _wanted(job([K.WALLS, K.WALLS_1])) == [K.WALLS]  # never ticked directly: from the storeys
+
+
+def test_sheet_numbers_per_floor():
+    """Arete numbering: one series per kind of plan, the floors numbered on within it."""
+    from app.pdf import sheet_numbers
+    n = sheet_numbers({K.FOOTINGS, K.FLOOR, K.FLOOR_1, K.WALLS, K.WALLS_1, K.ROOF})
+    assert n[K.FOOTINGS] == ("S10-01", "FOOTING PLAN")
+    assert n[K.FLOOR] == ("S11-01", "FLOOR FRAMING PLAN - GROUND FLOOR")
+    assert n[K.FLOOR_1] == ("S11-02", "FLOOR FRAMING PLAN - FIRST FLOOR")
+    assert n[K.WALLS] == ("S12-01", "WALL FRAMING PLAN - GROUND FLOOR")
+    assert n[K.WALLS_1] == ("S12-02", "WALL FRAMING PLAN - FIRST FLOOR")
+    assert n[K.ROOF] == ("S13-01", "ROOF FRAMING PLAN")
+    n = sheet_numbers({K.FLOOR, K.FLOOR_1, K.FLOOR_2})
+    assert [n[k][0] for k in (K.FLOOR, K.FLOOR_1, K.FLOOR_2)] == ["S10-01", "S10-02", "S10-03"]
+    assert n[K.FLOOR_2][1] == "FLOOR FRAMING PLAN - SECOND FLOOR"
+    n = sheet_numbers({K.FOUNDATION, K.FLOOR_1, K.WALLS})  # ground floor on the combined sheet
+    assert n[K.FOUNDATION][0] == "S10-01" and n[K.FLOOR_1] == ("S11-01", "FLOOR FRAMING PLAN - FIRST FLOOR")
+    assert n[K.WALLS] == ("S12-01", "WALL FRAMING PLAN")  # one floor of walls: no floor in the title
+
+
+def test_upper_floor_briefs():
+    from app import claude
+    w1 = claude.SHEET_BRIEFS[K.WALLS_1]
+    assert "FIRST FLOOR ONLY" in w1 and "LINTEL SCHEDULE" in w1 and claude.MULTI_FLOOR_WALLS not in w1
+    f2 = claude.SHEET_BRIEFS[K.FLOOR_2]
+    assert "SECOND FLOOR ONLY" in f2 and "No footings" in f2
+
+    class D:
+        storeys = 2
+    assert "GROUND FLOOR ONLY" in claude._level_direction(K.WALLS, D())
+    assert claude._level_direction(K.ROOF, D()) == "" and claude._level_direction(K.WALLS_1, D()) == ""
+
+
 # --- page ranges -------------------------------------------------------------------------
 
 def test_page_ranges():
@@ -1336,3 +1382,26 @@ def test_cover_sheet_register():
     assert "SHEET NOTES" not in texts  # not a drawing: no number, not in the register
     assert "GENERAL NOTES - SHEET 1" in texts and "WHS NOTES - SHEET 2" in texts and "WALL FRAMING PLAN" in texts
 
+
+
+def test_per_floor_sheets_in_the_set():
+    from app import pdf as P
+    src = pymupdf.open()
+    src.new_page(width=1190.55, height=841.89)
+    src.new_page(width=1190.55, height=841.89)
+
+    def sh(page):
+        return MarkupSheet.model_construct(source_page_number=page, plan_region=Box(x1=0, y1=0, x2=1, y2=1),
+                                           elements=[], schedule=[], legend=[], notes=["-A NOTE."],
+                                           classification="", schedule_title="", legend_title="")
+    out, w = P.build_markup_pdf(src.tobytes(), "1 TEST ST", None, None,
+                                {K.WALLS: sh(1), K.WALLS_1: sh(2), K.ROOF: sh(2)}, calc_sheet=False,
+                                arete_title_block=True)
+    doc = pymupdf.open(stream=out)
+    tb = [{x.field_name.rsplit(" (", 1)[0]: x.field_value for x in p.widgets()} for p in doc]
+    assert tb[1]["DRAWING TITLE 1"] == "WALL FRAMING PLAN -" and tb[1]["DRAWING TITLE 2"] == "GROUND FLOOR"
+    got = [(t.get("SHEET NUMBER"), f"{t.get('DRAWING TITLE 1')} {t.get('DRAWING TITLE 2') or ''}".strip())
+           for t in tb if t.get("SHEET NUMBER")]
+    assert got == [("S00-01", "COVER SHEET"), ("S10-01", "WALL FRAMING PLAN - GROUND FLOOR"),
+                   ("S10-02", "WALL FRAMING PLAN - FIRST FLOOR"), ("S11-01", "ROOF FRAMING PLAN")]
+    assert not any("different drawing pages" in x for x in w)  # the roof is on the top floor's plan
