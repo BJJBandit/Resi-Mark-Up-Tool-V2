@@ -74,6 +74,52 @@ def test_wanted_sheets():
     assert K.FOUNDATION in _wanted(job([], combine=True)) and K.FOOTINGS not in _wanted(job([], combine=True))
 
 
+def test_wanted_sheets_per_floor():
+    """Each floor above the ground floor gets its own floor and wall framing sheet, when the
+    drawing review finds that many storeys and the ground floor sheet is wanted."""
+    class D:
+        def __init__(self, n):
+            self.storeys = n
+    assert _wanted(job([K.WALLS, K.FLOOR]), D(1)) == [K.WALLS, K.FLOOR]
+    assert _wanted(job([K.WALLS, K.FLOOR, K.ROOF]), D(2)) == [K.ROOF, K.WALLS, K.FLOOR, K.WALLS_1, K.FLOOR_1] \
+        or set(_wanted(job([K.WALLS, K.FLOOR, K.ROOF]), D(2))) == {K.ROOF, K.WALLS, K.FLOOR, K.WALLS_1, K.FLOOR_1}
+    assert set(_wanted(job([K.FOUNDATION, K.WALLS]), D(3))) == {K.FOUNDATION, K.WALLS, K.FLOOR_1, K.FLOOR_2,
+                                                                K.WALLS_1, K.WALLS_2}
+    assert set(_wanted(job([K.ROOF]), D(2))) == {K.ROOF}  # no ground floor wall / floor sheet: none above
+    assert _wanted(job([K.WALLS, K.WALLS_1])) == [K.WALLS]  # never ticked directly: from the storeys
+
+
+def test_sheet_numbers_per_floor():
+    """Arete numbering: one series per kind of plan, the floors numbered on within it."""
+    from app.pdf import sheet_numbers
+    n = sheet_numbers({K.FOOTINGS, K.FLOOR, K.FLOOR_1, K.WALLS, K.WALLS_1, K.ROOF})
+    assert n[K.FOOTINGS] == ("S10-01", "FOOTING PLAN")
+    assert n[K.FLOOR] == ("S11-01", "FLOOR FRAMING PLAN - GROUND FLOOR")
+    assert n[K.FLOOR_1] == ("S11-02", "FLOOR FRAMING PLAN - FIRST FLOOR")
+    assert n[K.WALLS] == ("S12-01", "WALL FRAMING PLAN - GROUND FLOOR")
+    assert n[K.WALLS_1] == ("S12-02", "WALL FRAMING PLAN - FIRST FLOOR")
+    assert n[K.ROOF] == ("S13-01", "ROOF FRAMING PLAN")
+    n = sheet_numbers({K.FLOOR, K.FLOOR_1, K.FLOOR_2})
+    assert [n[k][0] for k in (K.FLOOR, K.FLOOR_1, K.FLOOR_2)] == ["S10-01", "S10-02", "S10-03"]
+    assert n[K.FLOOR_2][1] == "FLOOR FRAMING PLAN - SECOND FLOOR"
+    n = sheet_numbers({K.FOUNDATION, K.FLOOR_1, K.WALLS})  # ground floor on the combined sheet
+    assert n[K.FOUNDATION][0] == "S10-01" and n[K.FLOOR_1] == ("S11-01", "FLOOR FRAMING PLAN - FIRST FLOOR")
+    assert n[K.WALLS] == ("S12-01", "WALL FRAMING PLAN")  # one floor of walls: no floor in the title
+
+
+def test_upper_floor_briefs():
+    from app import claude
+    w1 = claude.SHEET_BRIEFS[K.WALLS_1]
+    assert "FIRST FLOOR ONLY" in w1 and "LINTEL SCHEDULE" in w1 and claude.MULTI_FLOOR_WALLS not in w1
+    f2 = claude.SHEET_BRIEFS[K.FLOOR_2]
+    assert "SECOND FLOOR ONLY" in f2 and "No footings" in f2
+
+    class D:
+        storeys = 2
+    assert "GROUND FLOOR ONLY" in claude._level_direction(K.WALLS, D())
+    assert claude._level_direction(K.ROOF, D()) == "" and claude._level_direction(K.WALLS_1, D()) == ""
+
+
 # --- page ranges -------------------------------------------------------------------------
 
 def test_page_ranges():
@@ -859,9 +905,10 @@ def test_arete_title_block_layout():
     out, w = P.build_markup_pdf(src.tobytes(), "1 TEST ST", None, None, {K.WALLS: s}, job_no="J1", rev="B",
                                 made_by="DM", calc_sheet=False, arete_title_block=True)
     doc = pymupdf.open(stream=out)
-    nos = [next(w.field_value for w in p.widgets() if w.field_name.startswith("SHEET NUMBER")) for p in doc]
-    assert nos == ["S00-01", "S01-01", "S10-01"]  # Arete numbers, in number order: cover, sheet notes, plans
-    page = doc[2]
+    nos = [next((w.field_value for w in p.widgets() if w.field_name.startswith("SHEET NUMBER")), "") for p in doc]
+    assert nos == ["S00-01", "S10-01", ""]  # cover, plan, then the sheet notes with no title block
+    assert "SHEET NOTES" in doc[2].get_text() + " ".join(a.info["content"] for a in doc[2].annots())
+    page = doc[1]
     tb = {w.field_name: w.field_value for w in page.widgets()}
     assert tb["SHEET NUMBER (S10-01)"] == "S10-01" and tb["PROJECT NUMBER (S10-01)"] == "J1"
     assert tb["DRAWING TITLE 1 (S10-01)"] == "WALL FRAMING PLAN" and tb["DRAWING STATUS (S10-01)"] == "PRELIMINARY"
@@ -873,7 +920,7 @@ def test_arete_title_block_layout():
     s.schedule = [ScheduleItem(tag="B1", text="2/240x45 F7 TP BEARER")]
     out, _ = P.build_markup_pdf(src.tobytes(), "1 TEST ST", None, None, {K.WALLS: s}, calc_sheet=False,
                                 arete_title_block=True)
-    sched = [a.rect for a in pymupdf.open(stream=out)[-1].annots() if a.info.get("subject") == "Schedule"]
+    sched = [a.rect for a in pymupdf.open(stream=out)[1].annots() if a.info.get("subject") == "Schedule"]
     assert sched and min(r.y0 for r in sched) < 60 and min(r.x0 for r in sched) > 900  # top right corner
 
 
@@ -1288,21 +1335,25 @@ def test_title_block_fields_one_font_and_size():
     assert v["PROJECT TITLE"] == "31 SAW MILL COURT," and v["ADDRESS"] == "AUSTINS FERRY TAS"
 
 
-def test_sheet_notes_arete_numbers():
-    """Sheet notes continue the Arete notes series after the general notes (S01-06 with the
-    five structural notes sheets, else S01-01), notes numbered 1, 2 ... under each sheet."""
+def test_sheet_notes_after_details_no_title_block():
+    """The notes derived from the mark-ups follow the details with no title block and no number,
+    notes numbered 1, 2 ... under each sheet."""
     from app import pdf as P
     src = pymupdf.open()
     src.new_page(width=1190.55, height=841.89)
     s = MarkupSheet.model_construct(source_page_number=1, plan_region=Box(x1=0, y1=0, x2=1, y2=1), elements=[],
                                     schedule=[], legend=[], notes=["-FIRST NOTE.", "SECOND NOTE."],
                                     classification="WIND N2", schedule_title="", legend_title="")
+    d = pymupdf.open()
+    d.new_page(width=300, height=200).draw_rect(pymupdf.Rect(20, 20, 280, 180))
     out, _ = P.build_markup_pdf(src.tobytes(), "1 TEST ST", None, None, {K.WALLS: s}, calc_sheet=False,
-                                arete_title_block=True, notes_sheets=True)
+                                arete_title_block=True, notes_sheets=True, details=[("D1", d.tobytes(), "pdf")])
     doc = pymupdf.open(stream=out)
-    nos = [next((w.field_value for w in p.widgets() if w.field_name.startswith("SHEET NUMBER")), "") for p in doc]
-    assert nos[6:] == ["S01-06", "S10-01"]
-    text = doc[6].get_text()
+    nos = [next((w.field_value for w in p.widgets() if w.field_name.startswith("SHEET NUMBER")), None) for p in doc]
+    assert nos[0] == "S00-01" and nos[6:] == ["S10-01", "S30-01", None]  # cover, 5 notes, plan, details, notes
+    last = doc[-1]
+    assert not list(last.widgets()) and "ARETE ENGINEERING" not in last.get_text()
+    text = " ".join(a.info["content"] for a in last.annots())
     assert "S10-01 WALL FRAMING PLAN" in text and "WIND N2" in text
     assert "1. FIRST NOTE." in text and "2. SECOND NOTE." in text and "-FIRST" not in text
 
@@ -1327,6 +1378,30 @@ def test_cover_sheet_register():
     texts = [a.info["content"] for a in cover.annots() if a.info.get("subject", "").startswith("Cover")]
     assert texts[:3] == ["STRUCTURAL DRAWINGS", "31 SAW MILL COURT", "AUSTINS FERRY TAS"]
     nos = [t for t in texts if re.fullmatch(r"S\d\d-\d\d", t)]
-    assert nos == ["S00-01", "S01-01", "S01-02", "S01-03", "S01-04", "S01-05", "S01-06", "S10-01", "S11-01"]
+    assert nos == ["S00-01", "S01-01", "S01-02", "S01-03", "S01-04", "S01-05", "S10-01", "S11-01"]
+    assert "SHEET NOTES" not in texts  # not a drawing: no number, not in the register
     assert "GENERAL NOTES - SHEET 1" in texts and "WHS NOTES - SHEET 2" in texts and "WALL FRAMING PLAN" in texts
 
+
+
+def test_per_floor_sheets_in_the_set():
+    from app import pdf as P
+    src = pymupdf.open()
+    src.new_page(width=1190.55, height=841.89)
+    src.new_page(width=1190.55, height=841.89)
+
+    def sh(page):
+        return MarkupSheet.model_construct(source_page_number=page, plan_region=Box(x1=0, y1=0, x2=1, y2=1),
+                                           elements=[], schedule=[], legend=[], notes=["-A NOTE."],
+                                           classification="", schedule_title="", legend_title="")
+    out, w = P.build_markup_pdf(src.tobytes(), "1 TEST ST", None, None,
+                                {K.WALLS: sh(1), K.WALLS_1: sh(2), K.ROOF: sh(2)}, calc_sheet=False,
+                                arete_title_block=True)
+    doc = pymupdf.open(stream=out)
+    tb = [{x.field_name.rsplit(" (", 1)[0]: x.field_value for x in p.widgets()} for p in doc]
+    assert tb[1]["DRAWING TITLE 1"] == "WALL FRAMING PLAN -" and tb[1]["DRAWING TITLE 2"] == "GROUND FLOOR"
+    got = [(t.get("SHEET NUMBER"), f"{t.get('DRAWING TITLE 1')} {t.get('DRAWING TITLE 2') or ''}".strip())
+           for t in tb if t.get("SHEET NUMBER")]
+    assert got == [("S00-01", "COVER SHEET"), ("S10-01", "WALL FRAMING PLAN - GROUND FLOOR"),
+                   ("S10-02", "WALL FRAMING PLAN - FIRST FLOOR"), ("S11-01", "ROOF FRAMING PLAN")]
+    assert not any("different drawing pages" in x for x in w)  # the roof is on the top floor's plan

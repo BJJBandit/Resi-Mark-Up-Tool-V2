@@ -41,7 +41,9 @@ from .snap import (
     snap_to_wall,
 )
 from .schemas import (
+    LEVEL_NAMES,
     SHEET_TITLES,
+    UPPER_SHEETS,
     Point,
     DesignAssessment,
     Element,
@@ -49,6 +51,7 @@ from .schemas import (
     MarkupSheet,
     ScheduleItem,
     SheetKind,
+    base_kind,
 )
 
 # Claude accepts up to 100 images and 32 MB per request; stay well inside both.
@@ -1704,7 +1707,8 @@ def _tb_wrap(values: dict, widths: dict, first: str, second: str) -> dict:
             or _text_width(v, TB_FS) <= w - 3:
         return values
     words = v.split()
-    cuts = [k for k in range(len(words) - 1, 0, -1) if words[k - 1].endswith(",")]  # at a comma first
+    cuts = [k for k in range(len(words) - 1, 0, -1) if words[k - 1].endswith(",")]  # at a comma first,
+    cuts += [k for k in range(len(words) - 1, 0, -1) if words[k - 1] == "-" and k not in cuts]  # then ' - '
     cuts += [k for k in range(len(words) - 1, 0, -1) if k not in cuts]
     for k in cuts:
         a, b = " ".join(words[:k]), " ".join(words[k:])
@@ -3796,10 +3800,16 @@ def _articulation(src_page: pymupdf.Page, sheet: MarkupSheet, plan_page: pymupdf
 
 
 def _markup_sheet(out, src, meta: SheetMeta, kind: SheetKind, sheet: MarkupSheet, dwg_no: str,
-                  plan_idx: int | None = None) -> tuple[list[str], list[str]]:
-    """Draw one sheet. Returns (notes that did not fit, warnings)."""
+                  plan_idx: int | None = None, title: str = "") -> tuple[list[str], list[str]]:
+    """Draw one sheet. Returns (notes that did not fit, warnings). A wall sheet of a floor above
+    the ground floor gets the wall sheet's checks (lintels, bracing); an upper floor framing
+    sheet none of the ground floor's footing / pier / slab steps."""
     warnings: list[str] = []
-    page = _new_sheet(out, meta, SHEET_TITLES[kind], dwg_no)
+    sheet_title = title or sheet_title
+    kind_ = kind  # the sheet itself (the ground floor wall sheet alone carries the racking check)
+    if kind in (SheetKind.WALLS_1, SheetKind.WALLS_2):
+        kind = SheetKind.WALLS
+    page = _new_sheet(out, meta, sheet_title, dwg_no)
     idx = min(max(sheet.source_page_number, 1), src.page_count) - 1
     grown = _fit_region(sheet)
     if grown:
@@ -3821,19 +3831,19 @@ def _markup_sheet(out, src, meta: SheetMeta, kind: SheetKind, sheet: MarkupSheet
     m.specs = {s.tag.strip().upper(): s.text for s in sheet.schedule}
     if kind in (SheetKind.FOUNDATION, SheetKind.FOOTINGS, SheetKind.FLOOR):
         try:
-            warnings += _footing_house_style(sheet, src[idx], SHEET_TITLES[kind])
+            warnings += _footing_house_style(sheet, src[idx], sheet_title)
         except Exception as e:
             warnings.append(f"{dwg_no}: footing tags not checked ({e})")
     if kind == SheetKind.ARTICULATION:
         try:
             plan_page = src[plan_idx] if plan_idx is not None and 0 <= plan_idx < src.page_count else None
-            warnings += _articulation(src[idx], sheet, plan_page, m.clip, SHEET_TITLES[kind], meta)
+            warnings += _articulation(src[idx], sheet, plan_page, m.clip, sheet_title, meta)
         except Exception as e:
             warnings.append(f"{dwg_no}: articulation joint check skipped ({e})")
     else:
         if kind not in meta.presnapped:
             try:
-                warnings += _snap_to_drawing(src[idx], sheet, SHEET_TITLES[kind])
+                warnings += _snap_to_drawing(src[idx], sheet, sheet_title)
             except Exception as e:
                 warnings.append(f"{dwg_no}: snapping to the drawing skipped ({e})")
             try:
@@ -3843,38 +3853,38 @@ def _markup_sheet(out, src, meta: SheetMeta, kind: SheetKind, sheet: MarkupSheet
         if kind in (SheetKind.FOUNDATION, SheetKind.FOOTINGS, SheetKind.FLOOR):
             try:  # bearers at their centres, engaged piers only where they land
                 sc = drawing_scale(src[idx])[0]
-                warnings += _bearer_grid(sheet, src[idx], sc, SHEET_TITLES[kind])
+                warnings += _bearer_grid(sheet, src[idx], sc, sheet_title)
                 _align_engaged_piers(sheet, src[idx].rect)
-                warnings += _engaged_piers_at_bearer_ends(sheet, src[idx], sc, SHEET_TITLES[kind])
+                warnings += _engaged_piers_at_bearer_ends(sheet, src[idx], sc, sheet_title)
             except Exception as e:
                 warnings.append(f"{dwg_no}: bearers / engaged piers not set out ({e})")
         try:
-            warnings += _floor_bearers_vs_footings(sheet, src[idx], idx, meta.footings, SHEET_TITLES[kind])
+            warnings += _floor_bearers_vs_footings(sheet, src[idx], idx, meta.footings, sheet_title)
         except Exception as e:
             warnings.append(f"{dwg_no}: bearers not checked against the footing sheet ({e})")
         if kind in (SheetKind.FOUNDATION, SheetKind.FOOTINGS):
             try:
-                warnings += _engaged_piers_at_openings(sheet, src[idx], idx, meta.wall_points, SHEET_TITLES[kind])
+                warnings += _engaged_piers_at_openings(sheet, src[idx], idx, meta.wall_points, sheet_title)
             except Exception as e:
                 warnings.append(f"{dwg_no}: engaged piers under the openings not added ({e})")
         try:
-            warnings += _piers_to_engaged(sheet, src[idx], SHEET_TITLES[kind])
+            warnings += _piers_to_engaged(sheet, src[idx], sheet_title)
         except Exception as e:
             warnings.append(f"{dwg_no}: bored piers not matched to the engaged piers ({e})")
         try:  # the master sheet's columns first, then this sheet's beams / pads to them
-            warnings += _sync_columns(sheet, idx, meta.columns, SHEET_TITLES[kind])
+            warnings += _sync_columns(sheet, idx, meta.columns, sheet_title)
             if kind == SheetKind.LOAD_PATHS and meta.wall_columns:  # same positions, nothing added
                 warnings += _sync_columns(sheet, idx, (meta.wall_columns[0], meta.wall_columns[1],
-                                                       "wall and roof sheets"), SHEET_TITLES[kind])
+                                                       "wall and roof sheets"), sheet_title)
             if kind in (SheetKind.WALLS, SheetKind.ROOF) and meta.wall_columns:
                 wi, wc, wt = meta.wall_columns
-                warnings += _sync_columns(sheet, idx, (wi, wc, "wall and roof sheets"), SHEET_TITLES[kind])
+                warnings += _sync_columns(sheet, idx, (wi, wc, "wall and roof sheets"), sheet_title)
                 # a tag only the other sheet has: added here too (union)
                 have = {e.tag.strip().upper() for e in sheet.elements if e.kind == "column"}
                 extra = [c.model_copy(deep=True) for c in wc if c.tag.strip().upper() not in have]
                 if wi == idx and extra:
                     sheet.elements += extra
-                    warnings.append(f"{SHEET_TITLES[kind]}: {', '.join(sorted({c.tag for c in extra}))} added as on "
+                    warnings.append(f"{sheet_title}: {', '.join(sorted({c.tag for c in extra}))} added as on "
                                     "the other wall / roof sheet so both show the same columns / double studs - check")
         except Exception as e:
             warnings.append(f"{dwg_no}: columns not matched to the other sheets ({e})")
@@ -3884,53 +3894,53 @@ def _markup_sheet(out, src, meta: SheetMeta, kind: SheetKind, sheet: MarkupSheet
             synced = (bool(meta.columns) and meta.columns[0] == idx) \
                 or (kind in (SheetKind.WALLS, SheetKind.ROOF, SheetKind.LOAD_PATHS) and bool(meta.wall_columns)
                     and meta.wall_columns[0] == idx)
-            warnings += _columns_and_pads(sheet, src[idx], SHEET_TITLES[kind], move_columns=not synced)
+            warnings += _columns_and_pads(sheet, src[idx], sheet_title, move_columns=not synced)
         except Exception as e:
             warnings.append(f"{dwg_no}: columns / beams not lined up ({e})")
         try:
-            warnings += _pier_clashes(sheet, src[idx], drawing_scale(src[idx])[0], SHEET_TITLES[kind])
+            warnings += _pier_clashes(sheet, src[idx], drawing_scale(src[idx])[0], sheet_title)
         except Exception as e:
             warnings.append(f"{dwg_no}: overlapping piers not checked ({e})")
     if kind == SheetKind.ROOF:
         try:
-            warnings += _outside_eaves(sheet, src[idx], SHEET_TITLES[kind])
+            warnings += _outside_eaves(sheet, src[idx], sheet_title)
         except Exception as e:
             warnings.append(f"{dwg_no}: roof beams / posts not checked against the architect's roof ({e})")
     try:
         scale_ = drawing_scale(src[idx])[0]
-        warnings += _spacing_check(sheet, src[idx], scale_, SHEET_TITLES[kind])
-        warnings += _beam_span_check(sheet, src[idx], scale_, SHEET_TITLES[kind], meta.calc_spans)
-        warnings += office_checks.pier_spacing(sheet, src[idx], scale_, SHEET_TITLES[kind])
-        warnings += office_checks.schedule_practice(sheet, SHEET_TITLES[kind])
-        warnings += office_checks.footing_practice(sheet, SHEET_TITLES[kind])
-        warnings += office_checks.external_slabs(sheet, SHEET_TITLES[kind])
-        warnings += office_checks.external_slab_cover(sheet, SHEET_TITLES[kind])
+        warnings += _spacing_check(sheet, src[idx], scale_, sheet_title)
+        warnings += _beam_span_check(sheet, src[idx], scale_, sheet_title, meta.calc_spans)
+        warnings += office_checks.pier_spacing(sheet, src[idx], scale_, sheet_title)
+        warnings += office_checks.schedule_practice(sheet, sheet_title)
+        warnings += office_checks.footing_practice(sheet, sheet_title)
+        warnings += office_checks.external_slabs(sheet, sheet_title)
+        warnings += office_checks.external_slab_cover(sheet, sheet_title)
         if kind in (SheetKind.FOUNDATION, SheetKind.FOOTINGS):
-            warnings += office_checks.strip_footings_ncc(sheet, SHEET_TITLES[kind], meta.site_class, meta.wall_type)
-            warnings += office_checks.site_outside_ncc(sheet, SHEET_TITLES[kind], meta.site_class)
-            warnings += office_checks.subfloor_piers_as4773(sheet, SHEET_TITLES[kind], meta.masonry)
-            warnings += office_checks.subfloor_columns_not_brick_piers(sheet, SHEET_TITLES[kind])
-        warnings += office_checks.stringers(sheet, SHEET_TITLES[kind])
-        warnings += office_checks.base_wall_height(sheet, SHEET_TITLES[kind])
-        warnings += office_checks.engaged_pier_width(sheet, SHEET_TITLES[kind])
-        warnings += office_checks.engaged_pier_limits(sheet, src[idx], scale_, SHEET_TITLES[kind], meta.storeys)
-        warnings += office_checks.roof_piers(sheet, src[idx], scale_, SHEET_TITLES[kind])
+            warnings += office_checks.strip_footings_ncc(sheet, sheet_title, meta.site_class, meta.wall_type)
+            warnings += office_checks.site_outside_ncc(sheet, sheet_title, meta.site_class)
+            warnings += office_checks.subfloor_piers_as4773(sheet, sheet_title, meta.masonry)
+            warnings += office_checks.subfloor_columns_not_brick_piers(sheet, sheet_title)
+        warnings += office_checks.stringers(sheet, sheet_title)
+        warnings += office_checks.base_wall_height(sheet, sheet_title)
+        warnings += office_checks.engaged_pier_width(sheet, sheet_title)
+        warnings += office_checks.engaged_pier_limits(sheet, src[idx], scale_, sheet_title, meta.storeys)
+        warnings += office_checks.roof_piers(sheet, src[idx], scale_, sheet_title)
         if kind == SheetKind.WALLS:
-            warnings += office_checks.masonry_lintels(sheet, src[idx], scale_, SHEET_TITLES[kind], meta.masonry)
-            warnings += office_checks.flat_bar_lintels(sheet, src[idx], scale_, SHEET_TITLES[kind])
-            warnings += office_checks.masonry_lintels_as4773(sheet, src[idx], scale_, SHEET_TITLES[kind], meta.masonry,
+            warnings += office_checks.masonry_lintels(sheet, src[idx], scale_, sheet_title, meta.masonry)
+            warnings += office_checks.flat_bar_lintels(sheet, src[idx], scale_, sheet_title)
+            warnings += office_checks.masonry_lintels_as4773(sheet, src[idx], scale_, sheet_title, meta.masonry,
                                                              meta.tiled_roof)
-            warnings += office_checks.masonry_wind_scope(SHEET_TITLES[kind], meta.wind, meta.masonry, meta.reinforced)
-            warnings += office_checks.building_limits(SHEET_TITLES[kind], meta.roof_pitch, meta.storeys,
+            warnings += office_checks.masonry_wind_scope(sheet_title, meta.wind, meta.masonry, meta.reinforced)
+            warnings += office_checks.building_limits(sheet_title, meta.roof_pitch, meta.storeys,
                                                       meta.wall_height, meta.masonry)
-        warnings += office_checks.parapets(sheet, SHEET_TITLES[kind], meta.wind)
+        warnings += office_checks.parapets(sheet, sheet_title, meta.wind)
     except Exception:
         pass
     if kind == SheetKind.WALLS:
         try:
             geo = Geometry(src[idx])
             scale, _ = drawing_scale(src[idx], geo)
-            warnings += check_lintels(src[idx], geo, scale, sheet, SHEET_TITLES[kind])
+            warnings += check_lintels(src[idx], geo, scale, sheet, sheet_title)
         except Exception as e:
             warnings.append(f"{dwg_no}: lintel check skipped ({e})")
     try:
@@ -3984,7 +3994,7 @@ def _markup_sheet(out, src, meta: SheetMeta, kind: SheetKind, sheet: MarkupSheet
         if kind in (SheetKind.FOUNDATION, SheetKind.FOOTINGS):
             try:  # NCC Vol Two H1D4(2): when the Housing Provisions footing rules apply
                 warnings += office_checks.housing_provisions_scope(
-                    sheet, src[idx], drawing_scale(src[idx])[0], SHEET_TITLES[kind], meta.site_class, meta.storeys,
+                    sheet, src[idx], drawing_scale(src[idx])[0], sheet_title, meta.site_class, meta.storeys,
                     meta.wall_height, n_re)
             except Exception:
                 pass
@@ -4006,7 +4016,7 @@ def _markup_sheet(out, src, meta: SheetMeta, kind: SheetKind, sheet: MarkupSheet
     if not any(e.kind != "callout" for e in sheet.elements):
         warnings.append(f"{dwg_no}: Claude returned no members / piers / bracing for this sheet - re-run it")
     unplaced += [t.upper() for t in off_plan if t]
-    if kind == SheetKind.WALLS and meta.racking_notes:
+    if kind_ == SheetKind.WALLS and meta.racking_notes:
         try:  # the bracing as finally drawn (after snapping / moves), so it matches the calc sheet
             r = src[idx].rect
             sheet.notes = meta.racking_notes(sheet, r.width / r.height)
@@ -4021,7 +4031,7 @@ def _markup_sheet(out, src, meta: SheetMeta, kind: SheetKind, sheet: MarkupSheet
                   masonry=meta.masonry and kind == SheetKind.WALLS)
     except Exception as e:
         warnings.append(f"{dwg_no}: schedule not drawn ({e})")
-    block = [f"{dwg_no} {SHEET_TITLES[kind]}"]
+    block = [f"{dwg_no} {sheet_title}"]
     if sheet.classification.strip():
         block.append(sheet.classification.strip().upper())
     block += [n if n.lstrip().startswith("-") else f"-{n}" for n in notes]
@@ -4065,16 +4075,14 @@ CONT_FS = 7.5
 
 
 def dwg_no(series: int, n: int = 1) -> str:
-    """Arete drawing numbers: series then sheet, e.g. S10-01. S00 cover, S01 notes (the general
-    notes, then the sheet notes), S10 upwards the plans in the order they're built (one series each),
-    S30 details, S90 calculations."""
+    """Arete drawing numbers: series then sheet, e.g. S10-01. S00 cover, S01 general notes, S10 upwards the plans in the order they're built (one series each),
+    S30 details. The sheet notes and calculations after the details are not drawings: no number."""
     return f"S{series:02d}-{n:02d}"
 
 
 PLAN_SERIES = 10
-NOTES_SERIES = 1  # the general notes and the sheet notes, as on the Arete sets
+NOTES_SERIES = 1  # the general notes, as on the Arete sets
 DETAILS_SERIES = 30
-CALC_SERIES = 90
 
 
 def _numbered(notes: list[str], width: float, fs: float) -> list[str]:
@@ -4090,11 +4098,12 @@ def _numbered(notes: list[str], width: float, fs: float) -> list[str]:
     return out
 
 
-def _sheet_notes(out, meta: SheetMeta, blocks: list[list[str]], first_no: int = 1) -> None:
-    """The mark-up sheets' notes on their own pages in the Arete notes series (S01, after the
-    general notes: first_no is the first sheet number), 'SHEET NOTES - SHEET n': for each sheet
-    a heading ('S12-01 WALL FRAMING PLAN'), its classification and its notes numbered 1, 2 ...,
-    flowed down three columns."""
+def _sheet_notes(out, meta: SheetMeta, blocks: list[list[str]]) -> None:
+    """The notes derived from the mark-ups on their own SHEET NOTES pages after the details:
+    never on the title block, no drawing number and not in the cover sheet's register (like the
+    calculation sheet). For each sheet a heading ('S12-01 WALL FRAMING PLAN'), its
+    classification and its notes numbered 1, 2 ..., flowed down three columns."""
+    meta = dataclasses.replace(meta, arete=False)
     blocks = [b for b in blocks if len(b) > 1]
     if not blocks:
         return
@@ -4125,7 +4134,7 @@ def _sheet_notes(out, meta: SheetMeta, blocks: list[list[str]], first_no: int = 
         pages.append(page_cols)
     for k, page_cols in enumerate(pages):
         title = "SHEET NOTES" if len(pages) == 1 else f"SHEET NOTES - SHEET {k + 1}"
-        page = _new_sheet(out, meta, title, dwg_no(NOTES_SERIES, first_no + k))
+        page = _new_sheet(out, meta, title, "")
         for col, chunk in zip(cols, page_cols):
             if chunk:
                 _text(page, pymupdf.Rect(col.x0, col.y0, col.x1, col.y0 + _text_height(len(chunk), CONT_FS)),
@@ -4245,7 +4254,7 @@ def _calc_sheet(out, meta: SheetMeta, lines: list[str]) -> None:
     n_page = 0
     while wrapped:
         n_page += 1
-        page = _new_sheet(out, meta, "CALCULATION SHEET", dwg_no(CALC_SERIES, n_page))
+        page = _new_sheet(out, meta, "CALCULATION SHEET", "")
         for col in cols:
             if not wrapped:
                 break
@@ -4261,8 +4270,29 @@ def _calc_sheet(out, meta: SheetMeta, lines: list[str]) -> None:
 
 # The order the sheets go in the set (S10-01, S11-01 ...), as the engineers issue them: from the
 # ground up - footings & floor framing, wall framing, then roof framing.
-SHEET_ORDER = [SheetKind.FOUNDATION, SheetKind.FOOTINGS, SheetKind.FLOOR, SheetKind.WALLS, SheetKind.ARTICULATION,
+SHEET_ORDER = [SheetKind.FOUNDATION, SheetKind.FOOTINGS, SheetKind.FLOOR, SheetKind.FLOOR_1, SheetKind.FLOOR_2,
+               SheetKind.WALLS, SheetKind.WALLS_1, SheetKind.WALLS_2, SheetKind.ARTICULATION,
                SheetKind.ROOF, SheetKind.LOAD_PATHS]
+
+
+def sheet_numbers(kinds) -> dict[SheetKind, tuple[str, str]]:
+    """Drawing number and title of each plan sheet, as on the Arete sets: one series per kind of
+    plan from S10 in SHEET_ORDER, the floors of a kind numbered on within its series with the floor
+    in the title - S11-01 FLOOR FRAMING PLAN - GROUND FLOOR, S11-02 ... - FIRST FLOOR."""
+    present = [k for k in SHEET_ORDER if k in kinds]
+    out: dict[SheetKind, tuple[str, str]] = {}
+    series: dict[SheetKind, int] = {}
+    count: dict[SheetKind, int] = {}
+    for k in present:
+        key = base_kind(k)
+        if key not in series:
+            series[key] = PLAN_SERIES + len(series)
+        count[key] = count.get(key, 0) + 1
+        title = SHEET_TITLES[k]
+        if k in (SheetKind.FLOOR, SheetKind.WALLS) and any(u in kinds for u in UPPER_SHEETS if base_kind(u) == k):
+            title += f" - {LEVEL_NAMES[0]}"
+        out[k] = (dwg_no(series[key], count[key]), title)
+    return out
 
 
 def build_markup_pdf(*args, arete_title_block: bool = False, **kwargs) -> tuple[bytes, list[str]]:
@@ -4338,8 +4368,12 @@ def _build_markup_pdf(
                 (min(c[0], x1), min(c[1], y1), max(c[2], x2), max(c[3], y2))
         except Exception as e:
             warnings.append(f"{SHEET_TITLES[kind_]}: shared plan crop not set ({e})")
-    plan_pages = {k: sheets[k].source_page_number for k in (SheetKind.ROOF, SheetKind.WALLS, SheetKind.FOUNDATION,
-                                                             SheetKind.FOOTINGS, SheetKind.FLOOR) if k in sheets}
+    # The roof sits on the top floor's walls: on a job of more than one storey it is drawn on that
+    # floor's plan and matched with that floor's wall sheet; the ground floor sheets share a page.
+    top_walls = next((k for k in (SheetKind.WALLS_2, SheetKind.WALLS_1) if k in sheets), SheetKind.WALLS)
+    ground = (SheetKind.WALLS, SheetKind.FOUNDATION, SheetKind.FOOTINGS, SheetKind.FLOOR) + \
+        ((SheetKind.ROOF,) if top_walls == SheetKind.WALLS else ())
+    plan_pages = {k: sheets[k].source_page_number for k in ground if k in sheets}
     if len(set(plan_pages.values())) > 1:
         warnings.append("Plan sheets drawn on different drawing pages ("
                         + ", ".join(f"{SHEET_TITLES[k].lower()} p{p}" for k, p in plan_pages.items())
@@ -4363,7 +4397,7 @@ def _build_markup_pdf(
         break
     # Columns / double studs the master sheet lacks: one set for the wall and roof sheets (union),
     # each sheet snapped first.
-    pair = [(sheets[k], k) for k in (SheetKind.WALLS, SheetKind.ROOF) if k in sheets]
+    pair = [(sheets[k], k) for k in (top_walls, SheetKind.ROOF) if k in sheets]
     if len(pair) == 2:
         pidx = {min(max(s.source_page_number, 1), src.page_count) - 1 for s, _ in pair}
         if len(pidx) == 1:
@@ -4412,21 +4446,22 @@ def _build_markup_pdf(
         except Exception as e:
             warnings.append(f"{SHEET_TITLES[SheetKind.FLOOR]}: bearers not checked against the footing sheet ({e})")
     n = 1
+    numbers = sheet_numbers(sheets)
     for kind in SHEET_ORDER:
         if kind not in sheets:
             continue
-        sheet_no = dwg_no(PLAN_SERIES + n - 1)
+        sheet_no, sheet_title = numbers[kind]
         before = out.page_count
         try:
             plan_sheet = sheets.get(SheetKind.WALLS) or sheets.get(SheetKind.FOUNDATION) or sheets.get(SheetKind.FLOOR)
             plan_idx = (plan_sheet.source_page_number - 1) if plan_sheet else None
-            o, w = _markup_sheet(out, src, meta, kind, sheets[kind], sheet_no, plan_idx)
+            o, w = _markup_sheet(out, src, meta, kind, sheets[kind], sheet_no, plan_idx, title=sheet_title)
             overflow.append(o)
             warnings += w
         except Exception as e:  # keep the rest of the set
             while out.page_count > before:
                 out.delete_page(-1)
-            warnings.append(f"{SHEET_TITLES[kind]} not produced: {e}")
+            warnings.append(f"{sheet_title} not produced: {e}")
             continue
         n += 1
     if details:
@@ -4434,6 +4469,10 @@ def _build_markup_pdf(
             warnings += _details_sheets(out, meta, details, n)
         except Exception as e:
             warnings.append(f"Details sheet not produced: {e}")
+    try:  # after the details: the sheets' notes, then the calculation sheet - no title block, no number
+        _sheet_notes(out, meta, overflow)
+    except Exception as e:
+        warnings.append(f"Sheet notes not produced: {e}")
     if calc_sheet:
         try:
             walls = sheets.get(SheetKind.WALLS)
@@ -4456,18 +4495,6 @@ def _build_markup_pdf(
             _calc_sheet(out, meta, calcs.lines(geotech, design, checks if walls else [], references, mism))
         except Exception as e:
             warnings.append(f"Calculation sheet not produced: {e}")
-    try:  # the sheets' notes (S01, after the general notes) go before the plans, so the set runs in drawing-number order
-        first = out.page_count
-        n_general = 0
-        if notes_sheets and STRUCT_NOTES.exists():
-            with pymupdf.open(STRUCT_NOTES) as t:
-                n_general = t.page_count
-        _sheet_notes(out, meta, overflow, first_no=n_general + 1)
-        n_notes = out.page_count - first
-        if n_notes and first:
-            out.select(list(range(first, first + n_notes)) + list(range(first)))
-    except Exception as e:
-        warnings.append(f"Sheet notes not produced: {e}")
     if notes_sheets and STRUCT_NOTES.exists():
         try:  # the structural notes go first, as in an issued set
             out.insert_pdf(structural_notes(meta), start_at=0)

@@ -31,8 +31,8 @@ checked before use. It is not for construction.
        already wrote isn't repeated, and the firm rules never rewrite these notes.
      - The mark-up sheets themselves carry no notes, only the plan, callouts and the
        schedule / legend. Each sheet's classification and notes go on **SHEET NOTES** pages
-       in the Arete notes series (S01, after the general notes: S01-06 ... with the structural notes,
-       else S01-01 ...) before the plans, headed by the sheet they belong to, notes numbered 1, 2 ...
+       after the details, with no title block or drawing number (like the calculation sheet),
+       headed by the sheet they belong to, notes numbered 1, 2 ...
      - *Previous mark-up* (optional PDF): an earlier mark-up of this job, from this tool or the
        engineers. Its mark-ups are flattened into the pages and it goes to Claude with the
        references as the starting point: what's right is kept, anything that conflicts with the
@@ -633,14 +633,23 @@ hold even if Claude slips:
 - **Bracing on the inside face of external walls**: a bracing panel on an external wall is drawn
   on the building side of it (the building outline tells inside from out); on an internal wall it
   keeps the side Claude drew it.
+- **A sheet per floor**: when the drawing review finds more than one storey of new work, each floor above
+  the ground floor gets its own floor framing and wall framing sheet (when the ground floor one is
+  ticked), marked up on that floor's plan, numbered on in its series with the floor in the title -
+  S11-01 FLOOR FRAMING PLAN - GROUND FLOOR, S11-02 ... - FIRST FLOOR, S11-03 ... - SECOND FLOOR (and
+  the same for the wall framing). The ground floor sheets cover the ground floor only; the roof is
+  matched with the top floor's wall sheet. Upper floor wall sheets get the wall checks (lintels,
+  bracing); the racking check on the calculation sheet stays with the ground floor walls. The
+  storeys are listed in the 'Anything else?' question, so a wrong count can be corrected first.
 - **Cover sheet** (with the title block): the set opens with S00-01 COVER SHEET as on the Arete
   sets - STRUCTURAL DRAWINGS, the project and address, and the drawing register (drawing no.,
   title, rev, date) of every sheet in the set, the structural notes included.
-- **Arete drawing numbers**: S00-01 the cover sheet, S01-01 to S01-05 the structural notes, then the sheet notes (S01-06 ...), then
+- **Arete drawing numbers**: S00-01 the cover sheet, S01-01 to S01-05 the structural notes, then
   one series per plan from S10 in the order they're built (e.g. S10-01 footing plan, S11-01 floor
   framing, S12-01 wall framing, S13-01 roof framing, S14-01 load paths; a set without some of
   them closes up, as on the Arete sets), S30-0n details ('DETAILS - SHEET n' when more than one)
-  and the calculation sheet (never on the title block, not in the register). The set runs in number order.
+  - in that order. Then the sheet notes and the calculation sheet, derived from the mark-ups:
+  never on the title block, no number, not in the register.
 - **Arete drawing format**: notes (callouts) are 8 pt with no box, each with a fine leader (0.3 pt)
   from a short horizontal shoulder at the text to a small filled arrowhead, grouped with the note so
   they move together. Tags and schedules are 8 pt. Line weights follow the Arete drawings: members

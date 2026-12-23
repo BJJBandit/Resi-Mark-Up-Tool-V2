@@ -147,7 +147,9 @@ class DesignAssessment(Strict):
     internal_wall_type: str
     framing_material: str = Field(description="timber, light gauge steel, masonry, concrete block or mixed.")
     governing_standard: str = Field(description="e.g. AS 1684.2, NASH, AS 3700, AS 4773.")
-    storeys: int
+    storeys: int = Field(description="Storeys with NEW structure (floors on which new framing is built, ground floor "
+                         "= 1): each floor above the ground floor gets its own floor and wall framing sheets. An "
+                         "alteration to a two-storey house with new work on the ground floor only is 1.")
     wall_height: str
 
     load_paths: list[LoadPathStep]
@@ -210,6 +212,36 @@ class SheetKind(str, Enum):
     FOOTINGS = "footings"
     FLOOR = "floor"
     ARTICULATION = "articulation"  # masonry jobs only; drawn on the elevations
+    # The floors above the ground floor, each on its own sheet (made when the drawing review finds
+    # that many storeys and the ground floor sheet is wanted): floor framing and wall framing.
+    FLOOR_1 = "floor_first"
+    WALLS_1 = "walls_first"
+    FLOOR_2 = "floor_second"
+    WALLS_2 = "walls_second"
+
+
+LEVEL_NAMES = ["GROUND FLOOR", "FIRST FLOOR", "SECOND FLOOR"]
+# Upper floor sheet -> (the ground floor sheet it repeats, level: 1 first floor, 2 second floor)
+UPPER_SHEETS: dict["SheetKind", tuple["SheetKind", int]] = {
+    SheetKind.FLOOR_1: (SheetKind.FLOOR, 1), SheetKind.WALLS_1: (SheetKind.WALLS, 1),
+    SheetKind.FLOOR_2: (SheetKind.FLOOR, 2), SheetKind.WALLS_2: (SheetKind.WALLS, 2),
+}
+
+
+def base_kind(kind: "SheetKind") -> "SheetKind":
+    """The ground floor sheet an upper floor sheet repeats (the sheet itself otherwise)."""
+    return UPPER_SHEETS.get(kind, (kind, 0))[0]
+
+
+def sheet_level(kind: "SheetKind") -> int:
+    return UPPER_SHEETS.get(kind, (kind, 0))[1]
+
+
+def upper_sheets(kind: "SheetKind", storeys: int) -> list["SheetKind"]:
+    """The upper floor sheets that go with a ground floor sheet for this many storeys
+    (floor framing for FLOOR / FOUNDATION, wall framing for WALLS)."""
+    base = SheetKind.FLOOR if kind in (SheetKind.FLOOR, SheetKind.FOUNDATION) else kind
+    return [k for k, (b, lvl) in UPPER_SHEETS.items() if b == base and lvl < max(1, storeys)]
 
 
 SHEET_TITLES: dict[SheetKind, str] = {
@@ -220,6 +252,10 @@ SHEET_TITLES: dict[SheetKind, str] = {
     SheetKind.FOOTINGS: "FOOTING PLAN",
     SheetKind.FLOOR: "FLOOR FRAMING PLAN",
     SheetKind.ARTICULATION: "ARTICULATION JOINT ELEVATIONS",
+    SheetKind.FLOOR_1: "FLOOR FRAMING PLAN - FIRST FLOOR",
+    SheetKind.WALLS_1: "WALL FRAMING PLAN - FIRST FLOOR",
+    SheetKind.FLOOR_2: "FLOOR FRAMING PLAN - SECOND FLOOR",
+    SheetKind.WALLS_2: "WALL FRAMING PLAN - SECOND FLOOR",
 }
 
 

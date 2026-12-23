@@ -19,7 +19,9 @@ from . import usage
 from .pdf import PageImage
 from .rules import BEAM_WIDTH_FROM_MM, BEAM_WIDTH_TO_MM, MIN_STRIP_WIDTH_MM
 from .schemas import (
+    LEVEL_NAMES,
     SHEET_TITLES,
+    UPPER_SHEETS,
     DesignAssessment,
     GeotechReview,
     MarkupSheet,
@@ -708,6 +710,46 @@ SHEET_BRIEFS: dict[SheetKind, str] = {
     ),
 }
 
+MULTI_FLOOR_WALLS = (
+    "If the new wall work is on more than one floor (alterations), mark up the plan with most of it "
+    "and label every item on another floor with its floor in a callout (e.g. 'L4 OVER BED 3 WINDOW "
+    "A1827 - FIRST FLOOR'), placed where it sits on that floor. ")
+
+
+def _upper_floor_brief(kind: SheetKind) -> str:
+    base, level = UPPER_SHEETS[kind]
+    name = LEVEL_NAMES[level]
+    below = LEVEL_NAMES[level - 1]
+    if base == SheetKind.WALLS:
+        return (f"WALL FRAMING PLAN - {name}: the walls of the {name} ONLY. Choose the architect's {name} PLAN "
+                f"page (not the ground floor plan) and mark up every wall item on that level; the {below} walls "
+                "are on their own sheet. Where a lintel, beam or column on this level carries a point load down, "
+                f"put a double stud DS / column C under it and say in its callout that it continues down to the "
+                f"{below}. " + SHEET_BRIEFS[SheetKind.WALLS].replace(MULTI_FLOOR_WALLS, ""))
+    return (f"FLOOR FRAMING PLAN - {name}: the floor structure of the {name} ONLY, drawn on the architect's {name} "
+            f"PLAN page (not the ground floor plan). Floor joists J as 'span' arrows (plus a 'member' on a "
+            f"representative joist), beams / bearers B carrying them between the load-bearing walls of the "
+            f"{below} and over its openings, trimmers / trimming joists round stair voids, balcony framing and "
+            f"ledgers LD, columns C and double studs DS that carry the beams down to the {below} (each callout "
+            "says what it lands on). No footings, piers or slab on this sheet. Every member sized for its span "
+            "and load from the calculations. Schedule = 'FLOOR FRAMING SCHEDULE:' (include columns). "
+            "Classification: AS4055 wind class.")
+
+
+for _k in UPPER_SHEETS:
+    SHEET_BRIEFS[_k] = _upper_floor_brief(_k)
+
+
+def _level_direction(kind: SheetKind, design: DesignAssessment) -> str:
+    """With more than one storey the ground floor floor / wall sheets cover the ground floor
+    only: each floor above gets its own sheet."""
+    storeys = int(getattr(design, "storeys", 1) or 1)
+    if storeys < 2 or kind not in (SheetKind.WALLS, SheetKind.FLOOR, SheetKind.FOUNDATION):
+        return ""
+    return (f"\n\nThis job has {storeys} storeys and every floor above the ground floor gets its own floor and wall "
+            "framing sheet: this sheet is the GROUND FLOOR ONLY - choose the architect's GROUND FLOOR plan page "
+            "and mark up only what is on the ground floor.")
+
 
 def plan_sheet(
     kind: SheetKind,
@@ -718,6 +760,10 @@ def plan_sheet(
     direction: str = "",
 ) -> MarkupSheet:
     content = _ref_blocks(refs) + _page_blocks(pages)
+    brief = SHEET_BRIEFS[kind]
+    level = _level_direction(kind, design)
+    if level:
+        brief = brief.replace(MULTI_FLOOR_WALLS, "") + level
     # The same for every sheet: cached after the first sheet so the others read it cheaply.
     content.append(
         {
@@ -735,7 +781,7 @@ def plan_sheet(
             "type": "text",
             "text": (
                 f"Step 3 - Produce the '{SHEET_TITLES[kind]}' mark-up sheet.\n\n"
-                f"{SHEET_BRIEFS[kind]}\n\n"
+                f"{brief}\n\n"
                 f"Engineer's direction (follow it on this sheet where it applies; it overrides "
                 f"defaults but not the FIRM RULES): {direction or 'none'}\n\n"
                 "Choose ONE plan page to mark up and give plan_region tightly around the plan "
