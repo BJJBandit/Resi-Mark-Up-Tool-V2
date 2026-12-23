@@ -859,9 +859,10 @@ def test_arete_title_block_layout():
     out, w = P.build_markup_pdf(src.tobytes(), "1 TEST ST", None, None, {K.WALLS: s}, job_no="J1", rev="B",
                                 made_by="DM", calc_sheet=False, arete_title_block=True)
     doc = pymupdf.open(stream=out)
-    nos = [next(w.field_value for w in p.widgets() if w.field_name.startswith("SHEET NUMBER")) for p in doc]
-    assert nos == ["S00-01", "S01-01", "S10-01"]  # Arete numbers, in number order: cover, sheet notes, plans
-    page = doc[2]
+    nos = [next((w.field_value for w in p.widgets() if w.field_name.startswith("SHEET NUMBER")), "") for p in doc]
+    assert nos == ["S00-01", "S10-01", ""]  # cover, plan, then the sheet notes with no title block
+    assert "SHEET NOTES" in doc[2].get_text() + " ".join(a.info["content"] for a in doc[2].annots())
+    page = doc[1]
     tb = {w.field_name: w.field_value for w in page.widgets()}
     assert tb["SHEET NUMBER (S10-01)"] == "S10-01" and tb["PROJECT NUMBER (S10-01)"] == "J1"
     assert tb["DRAWING TITLE 1 (S10-01)"] == "WALL FRAMING PLAN" and tb["DRAWING STATUS (S10-01)"] == "PRELIMINARY"
@@ -873,7 +874,7 @@ def test_arete_title_block_layout():
     s.schedule = [ScheduleItem(tag="B1", text="2/240x45 F7 TP BEARER")]
     out, _ = P.build_markup_pdf(src.tobytes(), "1 TEST ST", None, None, {K.WALLS: s}, calc_sheet=False,
                                 arete_title_block=True)
-    sched = [a.rect for a in pymupdf.open(stream=out)[-1].annots() if a.info.get("subject") == "Schedule"]
+    sched = [a.rect for a in pymupdf.open(stream=out)[1].annots() if a.info.get("subject") == "Schedule"]
     assert sched and min(r.y0 for r in sched) < 60 and min(r.x0 for r in sched) > 900  # top right corner
 
 
@@ -1288,21 +1289,25 @@ def test_title_block_fields_one_font_and_size():
     assert v["PROJECT TITLE"] == "31 SAW MILL COURT," and v["ADDRESS"] == "AUSTINS FERRY TAS"
 
 
-def test_sheet_notes_arete_numbers():
-    """Sheet notes continue the Arete notes series after the general notes (S01-06 with the
-    five structural notes sheets, else S01-01), notes numbered 1, 2 ... under each sheet."""
+def test_sheet_notes_after_details_no_title_block():
+    """The notes derived from the mark-ups follow the details with no title block and no number,
+    notes numbered 1, 2 ... under each sheet."""
     from app import pdf as P
     src = pymupdf.open()
     src.new_page(width=1190.55, height=841.89)
     s = MarkupSheet.model_construct(source_page_number=1, plan_region=Box(x1=0, y1=0, x2=1, y2=1), elements=[],
                                     schedule=[], legend=[], notes=["-FIRST NOTE.", "SECOND NOTE."],
                                     classification="WIND N2", schedule_title="", legend_title="")
+    d = pymupdf.open()
+    d.new_page(width=300, height=200).draw_rect(pymupdf.Rect(20, 20, 280, 180))
     out, _ = P.build_markup_pdf(src.tobytes(), "1 TEST ST", None, None, {K.WALLS: s}, calc_sheet=False,
-                                arete_title_block=True, notes_sheets=True)
+                                arete_title_block=True, notes_sheets=True, details=[("D1", d.tobytes(), "pdf")])
     doc = pymupdf.open(stream=out)
-    nos = [next((w.field_value for w in p.widgets() if w.field_name.startswith("SHEET NUMBER")), "") for p in doc]
-    assert nos[6:] == ["S01-06", "S10-01"]
-    text = doc[6].get_text()
+    nos = [next((w.field_value for w in p.widgets() if w.field_name.startswith("SHEET NUMBER")), None) for p in doc]
+    assert nos[0] == "S00-01" and nos[6:] == ["S10-01", "S30-01", None]  # cover, 5 notes, plan, details, notes
+    last = doc[-1]
+    assert not list(last.widgets()) and "ARETE ENGINEERING" not in last.get_text()
+    text = " ".join(a.info["content"] for a in last.annots())
     assert "S10-01 WALL FRAMING PLAN" in text and "WIND N2" in text
     assert "1. FIRST NOTE." in text and "2. SECOND NOTE." in text and "-FIRST" not in text
 
@@ -1327,6 +1332,7 @@ def test_cover_sheet_register():
     texts = [a.info["content"] for a in cover.annots() if a.info.get("subject", "").startswith("Cover")]
     assert texts[:3] == ["STRUCTURAL DRAWINGS", "31 SAW MILL COURT", "AUSTINS FERRY TAS"]
     nos = [t for t in texts if re.fullmatch(r"S\d\d-\d\d", t)]
-    assert nos == ["S00-01", "S01-01", "S01-02", "S01-03", "S01-04", "S01-05", "S01-06", "S10-01", "S11-01"]
+    assert nos == ["S00-01", "S01-01", "S01-02", "S01-03", "S01-04", "S01-05", "S10-01", "S11-01"]
+    assert "SHEET NOTES" not in texts  # not a drawing: no number, not in the register
     assert "GENERAL NOTES - SHEET 1" in texts and "WHS NOTES - SHEET 2" in texts and "WALL FRAMING PLAN" in texts
 
